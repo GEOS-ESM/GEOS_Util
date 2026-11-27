@@ -10,7 +10,7 @@ import numpy as np
 from . import grid
 from .gradsfiles import HistoryRC, floats, ints
 from .levels import diff_levels, field_scale_exponent, gnum, shades_diff, shades_field
-from .monthly import MonthlySeries, Season, seasonal_mean, yyyymm_label
+from .series import MonthlySeries, Season, seasonal_mean, yyyymm_label
 from .page import BLUE, RED, Page, rgb01
 
 PREFIX = {'': '', 'STD': 'STD_', 'RMS': 'RMS_', 'BIAS': 'BIAS_'}
