@@ -144,6 +144,7 @@ set (post_progs
    gcmclim.script
    check_clim
    time_ave.py
+   find_python
    tem.py
    compare_nc.py
    compare_tem.py

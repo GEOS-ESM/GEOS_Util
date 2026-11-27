@@ -1,0 +1,25 @@
+#!/bin/bash
+# find_python: print the path of a python3 that has numpy, netCDF4 and h5py (needed by time_ave.py and tem.py).
+# Order: $POST_PYTHON, python/GEOSpyD from the module system, python3 in the PATH, the GEOSpyD install of NCCS.
+# The test is made with the model's LD_LIBRARY_PATH removed, as time_ave.py is run.  Prints nothing if none is found.
+
+works() {
+    [ -n "$1" ] && [ -x "$1" ] && env -u LD_LIBRARY_PATH -u PYTHONPATH -u PYTHONHOME "$1" -c 'import numpy, netCDF4, h5py' >/dev/null 2>&1
+}
+
+if works "$POST_PYTHON"; then echo "$POST_PYTHON"; exit 0; fi
+
+if [ -r /usr/share/lmod/lmod/init/bash ]; then
+    . /usr/share/lmod/lmod/init/bash >/dev/null 2>&1
+    module load python/GEOSpyD >/dev/null 2>&1
+    p=$(command -v python3)
+    if works "$p"; then echo "$p"; exit 0; fi
+fi
+
+p=$(command -v python3)
+if works "$p"; then echo "$p"; exit 0; fi
+
+for p in /usr/local/other/GEOSpyD/*/*/envs/*/bin/python3 /usr/local/other/GEOSpyD/*/*/bin/python3; do
+    if works "$p"; then echo "$p"; exit 0; fi
+done
+exit 0

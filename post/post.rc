@@ -12,7 +12,9 @@
 #
 #     POST_PARTITION:     name .... Slurm partition of the post job   (default: as in post/gcm_post.j)
 #     POST_TIME:          H:MM:SS . Wall time of the post job         (default: as in post/gcm_post.j)
-#     POST_CPUS:          N ....... Cores of the python post job      (default: 64; time_ave.py uses half)
+#     POST_CPUS:          N ....... Cores of the python post job      (default: 126, one Milan node; time_ave.py
+#                                   starts half of them as workers, at most 64)
+#     POST_PYTHON:        path .... python3 with numpy, netCDF4 and h5py (default: found by post/find_python)
 #
 # ---------------------------------------------------------------------------------------------------
 

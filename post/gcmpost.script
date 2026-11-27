@@ -249,6 +249,22 @@ if( $NCPUS == "NULL"  ) then
 echo Use: NCPUS = $NCPUS
 
 
+# Post-Processing Options (post/post.rc of the experiment, else the default post.rc)
+# ----------------------------------------------------------------------------------
+set POSTRC = $GEOSUTIL/post/post.rc
+if( -e $SOURCE/post/post.rc ) set POSTRC = $SOURCE/post/post.rc
+set ENGINE   = `grep '^[[:space:]]*TIME_AVE_ENGINE:' $POSTRC | cut -d'#' -f1 | cut -d: -f2 | tr "[:upper:]" "[:lower:]"`
+set POSTPART = `grep '^[[:space:]]*POST_PARTITION:'  $POSTRC | cut -d'#' -f1 | cut -d: -f2`
+set POSTTIME = `grep '^[[:space:]]*POST_TIME:'       $POSTRC | cut -d'#' -f1 | cut -d: -f2-`
+set POSTCPUS = `grep '^[[:space:]]*POST_CPUS:'       $POSTRC | cut -d'#' -f1 | cut -d: -f2`
+set PPY      = `grep '^[[:space:]]*POST_PYTHON:'     $POSTRC | cut -d'#' -f1 | cut -d: -f2`
+if( "$PPY" != "" ) setenv POST_PYTHON $PPY
+if( "$ENGINE"   == "" ) set ENGINE   = python
+if( "$POSTCPUS" == "" ) set POSTCPUS = 126
+if( ! $?TIME_AVE_PY ) setenv TIME_AVE_PY $GEOSUTIL/post/time_ave.py
+echo "TIME_AVE_ENGINE: $ENGINE"
+
+
 # Set Architecture Specific Variables
 # -----------------------------------
 if( $ARCH == 'Linux'  ) then
@@ -445,7 +461,9 @@ end
 
 # Check for RECDATE Option (Note: monthly files, if present, are also moved)
 # --------------------------------------------------------------------------
-     if( $RECDATE != "NULL"  ) then
+     # With the python engine a month that is already sorted into holding/<collection>/YYYYMM stays there
+     # (the files are not moved up and sorted again); the Fortran engine keeps the original behavior.
+     if( $RECDATE != "NULL"  && "$ENGINE" != "python" ) then
          foreach collection (  $collections )
             if( -e      $SOURCE/holding/$collection/$RECDATE ) then
                      cd $SOURCE/holding/$collection
@@ -465,6 +483,7 @@ end
      if(    -e LOCKFILE ) /bin/echo "Waiting for LOCKFILE ... "
      if(    -e LOCKFILE ) set LOCK = `stat -c %Z LOCKFILE`
      while( -e LOCKFILE )
+               sleep 1
                set    EPOCH = `date +'%s'`
                @    LOCKAGE = $EPOCH - $LOCK
                if( $LOCKAGE > 120 ) /bin/rm -f LOCKFILE
@@ -485,6 +504,41 @@ end
       echo " "
 
       cd $SOURCE/holding/$collection
+
+      # Python engine: a month that is already sorted into holding/<collection>/YYYYMM is used where it is
+      # ------------------------------------------------------------------------------------------------
+      set fastsort = FALSE
+      if( $RECDATE != "NULL" && "$ENGINE" == "python" ) then
+          if( -d $SOURCE/holding/$collection/$RECDATE ) set fastsort = TRUE
+      endif
+
+      if( $fastsort == TRUE ) then
+          if( ${#monthly_attribute} == 0 ) then
+              set loose  = `/bin/ls -1 | grep ${expid}.${collection} | grep -v monthly | grep -v diurnal | grep $RECDATE | grep -v partial`
+          else
+              set loose  = `/bin/ls -1 | grep ${expid}.${collection} | grep -v diurnal | grep $RECDATE | grep -v partial`
+          endif
+          foreach local ( $loose )
+              if( -f $local ) /bin/mv $local $RECDATE
+          end
+          if( ${#monthly_attribute} == 0 ) then
+              set locals  = `/bin/ls -1 $RECDATE | grep ${expid}.${collection} | grep -v monthly | grep -v diurnal | grep -v partial`
+          else
+              set locals  = `/bin/ls -1 $RECDATE | grep ${expid}.${collection} | grep -v diurnal | grep -v partial`
+          endif
+          echo "Collection: $collection  (month $RECDATE already sorted: $#locals files)"
+          set numlocs = `echo $numlocs $#locals`
+          @ numdate = 1
+          if( $#locals != 0 ) then
+              set ext   = $locals[1]:e
+              set dates = `echo $dates $RECDATE`
+          else
+              set date  = 0
+              set dates = `echo $dates $date`
+          endif
+
+      else
+
           if( $RECDATE != "NULL"  ) then
             if( ${#monthly_attribute} == 0 ) then
                 /bin/rm -f  ${expid}.${collection}.monthly.$RECDATE.*
@@ -540,6 +594,8 @@ end
                 echo Collection: $collection Dates: $dates
             endif
             echo " "
+
+      endif   # End fastsort test
 
      set numdates = `echo $numdates $numdate`
      end
@@ -647,37 +703,38 @@ foreach collection ( $collections )
 
                  if( $MOVEFILES == "TRUE" ) then
 
-# Submit Time_Ave Job
-# -------------------
-cd $SOURCE/post
-if(    -e LOCKFILE ) /bin/echo "Waiting for LOCKFILE ... "
-if(    -e LOCKFILE ) set LOCK = `stat -c %Z LOCKFILE`
-while( -e LOCKFILE )
-          set    EPOCH = `date +'%s'`
-          @    LOCKAGE = $EPOCH - $LOCK
-          if( $LOCKAGE > 120 ) /bin/rm -f LOCKFILE
-end
-                                lockfile LOCKFILE
-echo "   Submitting Time_Ave job for: ${collection}.${date}"
-/bin/rm -f sedfile
-cat >      sedfile << EOF
-s/@POST_O/gcm_post.${collection}.o${date}/g
-s/@COLLECTION/$collection/g
-s/@YYYYMM/$date/g
-EOF
-/bin/rm -f                               gcm_post.${collection}.j${date}
-sed -f sedfile $SOURCE/post/gcm_post.j > gcm_post.${collection}.j${date}
-chmod 755                                gcm_post.${collection}.j${date}
-     $batch_cmd                          gcm_post.${collection}.j${date}
-echo " "
-/bin/rm -f sedfile
-/bin/rm -f LOCKFILE
-sleep 5
+# Queue the Time_Ave of this collection and month; one job per month is submitted for all of them below
+# -----------------------------------------------------------------------------------------------------
+echo "   Time_Ave for ${collection}.${date} is ready"
+echo "${date} ${collection}" >> $SOURCE/post/.ready.$$
 # ------------------
 
                  else
                    echo "   Performing time average ..."
                    if(! -e time_ave.rc ) ln -s $GEOSUTIL/post/time_ave.rc .
+
+                   # Python engine (parallel time_ave.py); on any failure the Fortran program is run on the same files
+                   # -------------------------------------------------------------------------------------------------
+                   set tadone = FALSE
+                   if( "$ENGINE" == "python" ) then
+                       set PYTHON = `$GEOSUTIL/post/find_python`
+                       if( "$PYTHON" != "" ) then
+                           env -u LD_LIBRARY_PATH -u PYTHONPATH -u PYTHONHOME HDF5_USE_FILE_LOCKING=FALSE \
+                               $PYTHON $TIME_AVE_PY -hdf $locals -rc time_ave.rc          \
+                                       -tag   $expid.$collection.monthly                  \
+                                       -d     $expid.$collection.diurnal                  \
+                                       -expid $expid $STRICT $IGNORE_NAN
+                           if( $status == 0 ) then
+                               set tadone = TRUE
+                           else
+                               echo "   time_ave.py failed for ${collection}.${date}: running time_ave.x instead"
+                           endif
+                       else
+                           echo "   No python with numpy, netCDF4 and h5py found: running time_ave.x instead"
+                       endif
+                   endif
+
+                   if( $tadone == FALSE ) then
                    if( $NCPUS == "NULL" | $NCPUS == 1 | !($?RUN_CMD) ) then
                               $GEOSUTIL/bin/time_ave_nompi.x -hdf   $locals -rc time_ave.rc    \
                                                              -tag   $expid.$collection.monthly \
@@ -688,6 +745,7 @@ sleep 5
                                                                    -tag   $expid.$collection.monthly \
                                                                    -d     $expid.$collection.diurnal \
                                                                    -expid $expid $STRICT $IGNORE_NAN
+                   endif
                    endif
                  endif
 
@@ -706,6 +764,49 @@ sleep 5
 
 end      # End Collection Loop
 wait
+
+# Submit One Time_Ave Job per Month for All Collections that are Ready
+# --------------------------------------------------------------------
+if( $MOVEFILES == "TRUE" && -e $SOURCE/post/.ready.$$ ) then
+    cd $SOURCE/post
+    set readydates = `cut -d' ' -f1 .ready.$$ | sort -u`
+    foreach rdate ( $readydates )
+        set rcolls = `grep "^$rdate " .ready.$$ | cut -d' ' -f2`
+
+        # A job of the same month that is still around keeps its output file
+        set suffix = ""
+        @ nj = 1
+        while( -e gcm_post.o${rdate}${suffix} )
+            @ nj = $nj + 1
+            set suffix = ".$nj"
+        end
+        set jfile = gcm_post.j${rdate}${suffix}
+        set ofile = gcm_post.o${rdate}${suffix}
+
+        echo "   Submitting Time_Ave job for ${rdate}: $rcolls"
+        /bin/rm -f sedfile $jfile
+        cat >      sedfile << EOF
+s/@POST_O/$ofile/g
+s/@COLLECTION/$rcolls/g
+s/@YYYYMM/$rdate/g
+EOF
+        sed -f sedfile $SOURCE/post/gcm_post.j > $jfile
+
+        # Python engine: size the job for it (one node; partition, time and cores from post.rc)
+        if( "$ENGINE" == "python" && "$batch_cmd" == "sbatch" ) then
+            /bin/rm -f sedfile
+            echo "s/--ntasks-per-node=[0-9]*/--ntasks-per-node=$POSTCPUS/"                            >  sedfile
+            if( "$POSTTIME" != "" ) echo "s/^#SBATCH --time=.*/#SBATCH --time=$POSTTIME/"            >> sedfile
+            if( "$POSTPART" != "" ) echo "s/^#SBATCH --constraint=.*/&\n#SBATCH --partition=$POSTPART/" >> sedfile
+            sed -i -f sedfile $jfile
+        endif
+        chmod 755 $jfile
+        $batch_cmd $jfile
+        echo " "
+        /bin/rm -f sedfile
+    end
+    /bin/rm -f .ready.$$
+endif
 
 if( $MOVEFILES == "TRUE" & ${monthly_collections} == "FALSE" ) exit
 
@@ -857,10 +958,13 @@ foreach collection ( $collections )
                                                       sed -e "s/%d2/$day/       g" | \
                                                       sed -e "s/%h2/$hour/      g"`
 
+                  # A hard link in the experiment directory instead of a second copy of the data
+                  # (falls back to a copy when the two directories are on different file systems)
                   if( ${#monthly_attribute} == 0 ) then
-                      $cpvar $local $SOURCE/$collection
+                      /bin/ln -f $local $SOURCE/$collection/$local >& /dev/null || $cpvar $local $SOURCE/$collection
                   else
-                      $cpvar $local $SOURCE/$collection/${expid}.${collection}.monthly.${year}${month}.${ext}
+                      /bin/ln -f $local $SOURCE/$collection/${expid}.${collection}.monthly.${year}${month}.${ext} >& /dev/null || \
+                          $cpvar $local $SOURCE/$collection/${expid}.${collection}.monthly.${year}${month}.${ext}
                   endif
 
                   echo "if( -e $local ) then"                                          >> $archfile
@@ -917,7 +1021,7 @@ foreach collection ( $collections )
                                                       sed -e "s/%h2/$hour/      g"`
 
                   mkdir -p     $SOURCE/$collection/diurnal
-                  $cpvar $local $SOURCE/$collection/diurnal
+                  /bin/ln -f $local $SOURCE/$collection/diurnal/$local >& /dev/null || $cpvar $local $SOURCE/$collection/diurnal
 
                   echo "if( -e $local ) then"                                          >> $archfile
                   echo "ssh ${MASTOR} mkdir -p ${MASDIR}/$archive"                     >> $archfile
@@ -986,7 +1090,7 @@ foreach collection ( $collections )
                                                       sed -e "s/%d2/$day/    g" | \
                                                       sed -e "s/%h2/$hour/   g"`
 
-                  $cpvar $local $SOURCE/TEM_Diag
+                  /bin/ln -f $local $SOURCE/TEM_Diag/$local >& /dev/null || $cpvar $local $SOURCE/TEM_Diag
 
                   echo "if( -e $local ) then"                                          >> $archfile
                   echo "ssh ${MASTOR} mkdir -p ${MASDIR}/$archive"                     >> $archfile
@@ -1476,6 +1580,7 @@ if( $PLOTS[1] == "NULL" ) then
      if(    -e LOCKFILE ) /bin/echo "Waiting for LOCKFILE ... "
      if(    -e LOCKFILE ) set LOCK = `stat -c %Z LOCKFILE`
      while( -e LOCKFILE )
+               sleep 1
                set    EPOCH = `date +'%s'`
                @    LOCKAGE = $EPOCH - $LOCK
                if( $LOCKAGE > 120 ) /bin/rm -f LOCKFILE
