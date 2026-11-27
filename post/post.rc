@@ -1,10 +1,18 @@
-
 # ---------------------------------
 # GCM Post-Processing RC Parameters
 # ---------------------------------
 #
 #     POST_SEASONS:       XXX .... Produces 3-Month Seasonal Climatologies plus Annual Mean
 #                                  Options: JFM FMA MAM AMJ MJJ JJA JAS ASO SON OND NDJ DJF ANN
+#
+#     TIME_AVE_ENGINE:    python | fortran      Program that makes the monthly means (default: python)
+#                                  python  = time_ave.py (parallel, compressed output, TEM_Diag by tem.py);
+#                                            if it fails, time_ave.x is run on the same files
+#                                  fortran = time_ave.x (MPI, one reader)
+#
+#     POST_PARTITION:     name .... Slurm partition of the post job   (default: as in post/gcm_post.j)
+#     POST_TIME:          H:MM:SS . Wall time of the post job         (default: as in post/gcm_post.j)
+#     POST_CPUS:          N ....... Cores of the python post job      (default: 64; time_ave.py uses half)
 #
 # ---------------------------------------------------------------------------------------------------
 

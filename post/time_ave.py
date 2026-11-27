@@ -40,6 +40,9 @@ import numpy as np
 import netCDF4
 import h5py
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tem
+
 UNDEF_DEFAULT = 1.0e15
 G = {}          # state shared with the forked workers
 
@@ -694,10 +697,10 @@ def main(argv):
     if o['mdiurnal']:
         log('Warning: -md/-mdv (one file per time of day) is not implemented yet in time_ave.py')
 
-    tem_names = ('U', 'V', 'T', 'OMEGA', 'USVS', 'USWS', 'VSTS')
     have = set(vnames) | {q['name'] for q in quads}
-    if not o['no_tem'] and all(n in have for n in tem_names):
-        log('Warning: TEM_Diag file not written by time_ave.py (use -NO_TEM to silence)')
+    if not o['no_tem'] and all(n in have for n in tem.TEM_INPUTS):
+        expid = o['expid'] if o['expid'] != 'NULL' else os.path.basename(files[0]).split('.')[0]
+        tem.write_tem_file(hdfile, expid, outdir=os.getcwd())      # as time_ave.x: written in the current directory
     log('time_ave.py done in %.1fs' % (time.time() - t_start))
     return 0
 

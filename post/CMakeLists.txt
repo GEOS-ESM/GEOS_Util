@@ -143,6 +143,10 @@ set (post_progs
    getdates
    gcmclim.script
    check_clim
+   time_ave.py
+   tem.py
+   compare_nc.py
+   compare_tem.py
    )
 
 install (

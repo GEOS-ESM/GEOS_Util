@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-compare_nc.py REF.nc4 NEW.nc4 [-v NAME ...]
+compare_nc.py REF.nc4 NEW.nc4 [-r RTOL] [-v NAME ...]    (RTOL default 2e-5)
 
 Compares two netCDF files variable by variable (as written by time_ave.x and time_ave.py):
 variable list and order, dimensions, attributes, undef pattern, and the values
@@ -12,7 +12,7 @@ import numpy as np
 import netCDF4
 
 
-def main(ref, new, only):
+def main(ref, new, only, rtol=2e-5):
     a = netCDF4.Dataset(ref)
     b = netCDF4.Dataset(new)
     for d in (a, b):
@@ -57,7 +57,7 @@ def main(ref, new, only):
         kb = {x: vb.getncattr(x) for x in vb.ncattrs() if x not in ('_FillValue',)}
         adiff = [x for x in set(ka) | set(kb) if str(ka.get(x)) != str(kb.get(x))]
         flag = ''
-        if nundef or maxrel > 2e-5:
+        if nundef or maxrel > rtol:
             flag = '  <-- CHECK'
             bad += 1
         print('%-18s %10.3g %10.3g %9d %s%s' % (name, maxabs, maxrel, nundef, adiff or 'same', flag))
@@ -71,8 +71,13 @@ def main(ref, new, only):
 if __name__ == '__main__':
     args = sys.argv[1:]
     only = []
+    rtol = 2e-5
+    if '-r' in args:
+        i = args.index('-r')
+        rtol = float(args[i + 1])
+        del args[i:i + 2]
     if '-v' in args:
         i = args.index('-v')
         only = args[i + 1:]
         args = args[:i]
-    sys.exit(main(args[0], args[1], only))
+    sys.exit(main(args[0], args[1], only, rtol))
