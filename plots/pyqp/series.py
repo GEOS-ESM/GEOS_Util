@@ -57,6 +57,12 @@ class MonthlySeries:
     def last(self):
         return self.keys[-1]
 
+    def read(self, key, name, level):
+        a, lon, lat = read_level(self.files[key], name, level)
+        if lat[0] > lat[-1]:
+            a, lat = a[::-1], lat[::-1].copy()
+        return a, lon, lat
+
 
 class Season:
     """months of a season selected from a series for a requested window
@@ -102,10 +108,13 @@ def read_level(path, name, level, cache=None):
         else:
             a = v[0]
         lon, lat = ds['lon'][:].copy(), ds['lat'][:].copy()
+        fills = [float(getattr(v, k)) for k in ('_FillValue', 'missing_value') if hasattr(v, k)]
     finally:
         ds.close()
     a = np.asarray(a, dtype=np.float64)
     a[np.abs(a) > UNDEF] = np.nan
+    for f in fills:
+        a[a == f] = np.nan
     return a, lon, lat
 
 
@@ -124,7 +133,7 @@ def seasonal_mean(series, season, fn, names, level):
         for k in mm:
             fields = []
             for nm in names:
-                a, lon, lat = read_level(series.files[k], nm, level)
+                a, lon, lat = series.read(k, nm, level)
                 fields.append(a)
             f = fn(*fields)
             acc = f if acc is None else acc + f

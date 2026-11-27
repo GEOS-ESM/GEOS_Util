@@ -94,14 +94,14 @@ def make_check_icon(path):
     im.save(path, quality=95)
 
 
-def index_html(expid, expdsc, man):
+def index_html(expid, expdsc, man, live=()):
     years = sorted(man)
     year = years[-1] if years else 'CLIM'
     seasons = list(man.get(year, {}))
     season = seasons[-1] if seasons else 'DJF'
 
     def link(text, page, ok):
-        if ok:
+        if ok or page in live:
             return '<a href="pages/%s.html"> <font color=darkblue> %s </font> </a>' % (page, text)
         return '<font color=#808080> %s </font>' % text
     left = ''
@@ -248,8 +248,10 @@ def write_viewer(root, expid, expdsc=''):
     os.makedirs(pdir, exist_ok=True)
     man = scan(root)
     make_check_icon(os.path.join(root, 'check.jpg'))
+    from .listview import write_list_pages
+    live = write_list_pages(root, expid, man)
     with open(os.path.join(root, 'index.html'), 'w') as f:
-        f.write(index_html(expid, expdsc, man))
+        f.write(index_html(expid, expdsc, man, live))
     for name, spec in PAGES.items():
         default = None
         for y in sorted(man):

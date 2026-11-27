@@ -3,6 +3,8 @@
 
   quickplot.py iau    -source EXPDIR -cmp MERRA2_MEANS -season JAN DEC -out OUT/EXPID -year Y2026 [-j N]
                       [-begdate YYYYMM -enddate YYYYMM] [-level L ...] [-stat BIAS STD RMS]
+  quickplot.py obs    -source EXPDIR -season JAN DEC -out OUT/EXPID -year Y2026 [-j N] [-begdate YYYYMM -enddate YYYYMM]
+                      [-name olr precip ...] [-cmpexp EXPDIR ...]       (genplot family: MERRA-2, ERA5, observations)
   quickplot.py viewer -source EXPDIR -out OUT/EXPID         (the HTML pages of the plots found under OUT/EXPID)
 
 The plot files are written as <out>/hdiag_<STAT>_<CMP>_<EXPORT>.<GC>_<LEVEL>.<SEASON>.png with the link
@@ -31,6 +33,17 @@ def main(argv=None):
     a.add_argument('-enddate', type=int)
     a.add_argument('-level', nargs='+', type=float)
     a.add_argument('-stat', nargs='+', choices=['BIAS', 'STD', 'RMS'])
+    o = sub.add_parser('obs')
+    o.add_argument('-source', required=True)
+    o.add_argument('-season', nargs='+', required=True)
+    o.add_argument('-out', required=True)
+    o.add_argument('-year', default='CLIM')
+    o.add_argument('-j', type=int, default=0)
+    o.add_argument('-begdate', type=int)
+    o.add_argument('-enddate', type=int)
+    o.add_argument('-name', nargs='+', help='plot names (default: all)')
+    o.add_argument('-cmpexp', nargs='*', default=[], help='other experiments to compare with')
+    o.add_argument('-masks', action='store_true', help='also the land/ocean plots (not available yet)')
     v = sub.add_parser('viewer')
     v.add_argument('-source', required=True)
     v.add_argument('-out', required=True)
@@ -41,6 +54,11 @@ def main(argv=None):
         nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
         beg, end = args.begdate, args.enddate
         iau.run(args.source, args.cmp, args.out, args.season, nproc, beg, end, args.level, None, args.stat, year=args.year)
+    elif args.cmd == 'obs':
+        from pyqp import obsplots
+        nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
+        obsplots.run(args.source, args.out, args.season, nproc, args.begdate, args.enddate, args.name, args.cmpexp, args.year,
+                     masks=args.masks)
     elif args.cmd == 'viewer':
         from pyqp.gencmp import Source
         from pyqp.viewer import write_viewer
