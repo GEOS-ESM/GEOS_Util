@@ -82,13 +82,16 @@ class Page:
         self.ov.text(x, y, s, fontsize=size, color=color, ha=ha, va=va, weight=weight)
 
     # ---------------------------------------------------------------- map panels
-    def map_panel(self, key, lon, lat, data, levs, rgb_cols):
+    def map_panel(self, key, lon, lat, data, levs, rgb_cols, hatches=None):
         x0, y0, x1, y1 = PANEL[key]
         ax = self.fig.add_axes([x0 / PAGE_W, y0 / PAGE_H, (x1 - x0) / PAGE_W, (y1 - y0) / PAGE_H], zorder=1)
         self.axes[key] = ax
         ax.set_xlim(0, 360)
         ax.set_ylim(-90, 90)
-        ax.contourf(lon, lat, np.ma.masked_invalid(data), levels=levs, colors=rgb_cols, extend='both')
+        if hatches and any(hatches):
+            ax.contourf(lon, lat, np.ma.masked_invalid(data), levels=levs, colors=rgb_cols, extend='both', hatches=hatches)
+        else:
+            ax.contourf(lon, lat, np.ma.masked_invalid(data), levels=levs, colors=rgb_cols, extend='both')
         ax.add_collection(LineCollection(coast_segments(), colors='black', linewidths=1.0))
         ax.set_xticks(range(0, 361, 60))
         ax.set_xticklabels(['0', '60E', '120E', '180', '120W', '60W', '0'], fontsize=7)
@@ -160,5 +163,10 @@ class Page:
         return png
 
 
+def hatch_of(rgb, idxs):
+    t = getattr(rgb, 'tiles', None) or {}
+    return [t.get(i) for i in idxs]
+
+
 def rgb01(rgb, idx):
-    return tuple(c / 255.0 for c in rgb[idx])
+    return tuple(c / 255.0 for c in rgb.get(idx, (170, 170, 170)))      # colours that rgbset.gs does not define are drawn grey

@@ -12,8 +12,8 @@ from . import grid
 from .gencmp import Source, safe_num
 from .gradsfiles import PlotRC, floats, geosutil_plots, ints
 from .levels import diff_levels, field_scale_exponent, gnum, shades_diff, shades_field
-from .obs import VerificationRC, open_series, rcs_for
-from .page import BLUE, RED, Page, rgb01
+from .obs import GradsData, VerificationRC, open_series, rcs_for, verification_dir
+from .page import BLUE, RED, Page, hatch_of, rgb01
 from .series import Season, yyyymm_label
 
 
@@ -188,6 +188,28 @@ def seasonal(inputs, fn, season, scale=1.0):
     return np.mean(per_cal, axis=0), lon, lat
 
 
+# ------------------------------------------------------------------------------------------ land/water mask
+
+_MASK = {}
+
+
+def landwater_mask():
+    """the GEOS land/water mask (1 = water) on the plot grid, from the verification set as setmask.gs does"""
+    if 'm' not in _MASK:
+        gd = GradsData(os.path.join(verification_dir(), 'lwmask', 'lwmask_1080721_dc.tabl'))
+        a = gd.read('lwmask', gd.dset, 0)
+        _MASK['m'] = grid.to_plot_grid(a, gd.xdef, gd.ydef)
+    return _MASK['m']
+
+
+def apply_mask(a, pdef):
+    if pdef.land:
+        return np.where(landwater_mask() < 0.5, a, np.nan)
+    if pdef.ocean:
+        return np.where(landwater_mask() > 0.5, a, np.nan)
+    return a
+
+
 # ------------------------------------------------------------------------------------------ text with GrADS font codes
 
 def grads_text(s):
@@ -260,8 +282,8 @@ def compare_page(pdef, exp_in, exp, cmp_, season_name, outdir, rgb, begdate=None
     if ccols_s is None or clevs_s is None:
         ccols_s = clevs_s = None
 
-    qm = grid.to_plot_grid(qm * fact, lon_e, lat_e)
-    qo = grid.to_plot_grid(qo * fact, lon_c, lat_c)
+    qm = apply_mask(grid.to_plot_grid(qm, lon_e, lat_e), pdef) * fact
+    qo = apply_mask(grid.to_plot_grid(qo, lon_c, lat_c), pdef) * fact
 
     mn, mx = grid.minmax(qm)
     qmax = max(abs(mn), abs(mx))
@@ -304,9 +326,9 @@ def compare_page(pdef, exp_in, exp, cmp_, season_name, outdir, rgb, begdate=None
     dcols = [rgb01(rgb, i) for i in dcols_idx]
 
     pg = Page()
-    pg.map_panel('top', lon, lat, qm, levs, top_cols)
-    pg.map_panel('mid', lon, lat, qo, levs, top_cols)
-    pg.map_panel('bot', lon, lat, qd, dlevs, dcols)
+    pg.map_panel('top', lon, lat, qm, levs, top_cols, hatch_of(rgb, cols_idx))
+    pg.map_panel('mid', lon, lat, qo, levs, top_cols, hatch_of(rgb, cols_idx))
+    pg.map_panel('bot', lon, lat, qd, dlevs, dcols, hatch_of(rgb, dcols_idx))
     pg.vbar(levs, top_cols, ymid=5.5, scaley=1.0)
     pg.hbar(dlevs, dcols)
 

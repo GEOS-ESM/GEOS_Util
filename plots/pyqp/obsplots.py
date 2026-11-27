@@ -72,7 +72,7 @@ def _run(task):
 
 
 def run(exp_path, outdir, seasons, nproc=1, begdate=None, enddate=None, names=None, cmpexps=(), year='CLIM', cintdiff=True,
-        masks=False, log=print):
+        masks=True, log=print):
     _init(exp_path, outdir, begdate, enddate, list(cmpexps), year, cintdiff)
     reg = _G['reg']
     keys = [k for k, d in reg.items() if (names is None or k in names or d.name in names) and (masks or not (d.land or d.ocean))]

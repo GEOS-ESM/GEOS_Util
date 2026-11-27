@@ -43,7 +43,7 @@ def main(argv=None):
     o.add_argument('-enddate', type=int)
     o.add_argument('-name', nargs='+', help='plot names (default: all)')
     o.add_argument('-cmpexp', nargs='*', default=[], help='other experiments to compare with')
-    o.add_argument('-masks', action='store_true', help='also the land/ocean plots (not available yet)')
+    o.add_argument('-nomasks', action='store_true', help='skip the plots with a land or ocean mask')
     v = sub.add_parser('viewer')
     v.add_argument('-source', required=True)
     v.add_argument('-out', required=True)
@@ -58,7 +58,7 @@ def main(argv=None):
         from pyqp import obsplots
         nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
         obsplots.run(args.source, args.out, args.season, nproc, args.begdate, args.enddate, args.name, args.cmpexp, args.year,
-                     masks=args.masks)
+                     masks=not args.nomasks)
     elif args.cmd == 'viewer':
         from pyqp.gencmp import Source
         from pyqp.viewer import write_viewer

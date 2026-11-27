@@ -18,13 +18,29 @@ def geosutil_plots():
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+class RGB(dict):
+    """colour index -> (R, G, B); tiles[index] = hatch pattern for the hatched colours ('set tile' of rgbset.gs)"""
+    tiles = None
+
+
+HATCH = {1: '--', 2: '..', 3: '\\\\\\', 4: '||', 5: '////', 6: 'xx', 7: '++'}
+
+
 def read_rgb(path=None):
     path = path or os.path.join(geosutil_plots(), 'grads_util', 'rgbset.gs')
-    rgb = {0: (255, 255, 255), 1: (0, 0, 0)}
+    rgb = RGB({0: (255, 255, 255), 1: (0, 0, 0)})
+    rgb.tiles = {}
+    tiles = {}
     for line in open(path):
         w = line.replace("'", ' ').split()
-        if len(w) >= 6 and w[0] == 'set' and w[1] == 'rgb':
+        if len(w) >= 6 and w[0] == 'set' and w[1] == 'rgb' and w[3].lstrip('-').isdigit():
             rgb[int(w[2])] = (int(w[3]), int(w[4]), int(w[5]))
+        elif len(w) >= 8 and w[0] == 'set' and w[1] == 'tile':
+            tiles[int(w[2])] = (int(w[3]), int(w[7]))        # pattern, background colour
+    for n, (pat, bg) in tiles.items():
+        if bg in rgb:
+            rgb[n] = rgb[bg]
+            rgb.tiles[n] = HATCH.get(pat, '///')
     return rgb
 
 
