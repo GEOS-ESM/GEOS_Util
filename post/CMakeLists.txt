@@ -145,6 +145,7 @@ set (post_progs
    check_clim
    time_ave.py
    find_python
+   dedup_holding.py
    tem.py
    compare_nc.py
    compare_tem.py
