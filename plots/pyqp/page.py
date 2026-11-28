@@ -68,23 +68,27 @@ def trunc_label(v, ndot=2):
 
 
 class Page:
-    def __init__(self):
-        self.fig = plt.figure(figsize=(PX_W / 100.0, PX_H / 100.0), dpi=100)
+    def __init__(self, landscape=False):
+        # landscape: the 11 x 8.5 inch page written at 1200 x 903 pixels
+        self.W, self.H = (11.0, 8.5) if landscape else (PAGE_W, PAGE_H)
+        px_w, px_h = (1200, 903) if landscape else (PX_W, PX_H)
+        self.fscale = (px_w / 100.0 / self.W) / (PX_W / 100.0 / PAGE_W)
+        self.fig = plt.figure(figsize=(px_w / 100.0, px_h / 100.0), dpi=100)
         self.ov = self.fig.add_axes([0, 0, 1, 1], zorder=10)
-        self.ov.set_xlim(0, PAGE_W)
-        self.ov.set_ylim(0, PAGE_H)
+        self.ov.set_xlim(0, self.W)
+        self.ov.set_ylim(0, self.H)
         self.ov.axis('off')
         self.ov.patch.set_alpha(0)
         self.axes = {}
 
     # ---------------------------------------------------------------- text
     def text(self, x, y, s, size=7, color='black', ha='left', va='center', weight='normal'):
-        self.ov.text(x, y, s, fontsize=size, color=color, ha=ha, va=va, weight=weight)
+        self.ov.text(x, y, s, fontsize=size * self.fscale, color=color, ha=ha, va=va, weight=weight)
 
     # ---------------------------------------------------------------- map panels
     def map_panel(self, key, lon, lat, data, levs, rgb_cols, hatches=None):
         x0, y0, x1, y1 = PANEL[key]
-        ax = self.fig.add_axes([x0 / PAGE_W, y0 / PAGE_H, (x1 - x0) / PAGE_W, (y1 - y0) / PAGE_H], zorder=1)
+        ax = self.fig.add_axes([x0 / self.W, y0 / self.H, (x1 - x0) / self.W, (y1 - y0) / self.H], zorder=1)
         self.axes[key] = ax
         ax.set_xlim(0, 360)
         ax.set_ylim(-90, 90)
@@ -105,7 +109,7 @@ class Page:
     # ---------------------------------------------------------------- colour bars (cbarn.gs)
     def vbar(self, levs, rgb_cols, xmid=7.75, ymid=5.7, scaley=0.9, snum=0.8):
         n = len(rgb_cols)
-        ywid = min(0.5 * scaley, PAGE_H * 0.8 / n)
+        ywid = min(0.5 * scaley, self.H * 0.8 / n)
         xwid = 0.2
         xl, xr = xmid - xwid / 2, xmid + xwid / 2
         yb = ymid - ywid * n / 2
@@ -125,7 +129,7 @@ class Page:
 
     def hbar(self, levs, rgb_cols, xmid=4.25, ymid=0.4, snum=0.55):
         n = len(rgb_cols)
-        ywid, xwid = 0.4, min(0.8, PAGE_W * 0.8 / n)
+        ywid, xwid = 0.4, min(0.8, self.W * 0.8 / n)
         yoff = 0.2
         xl = xmid - xwid * n / 2
         yb, yt = ymid, ymid + yoff
@@ -145,7 +149,7 @@ class Page:
             xl = xr
 
     # ---------------------------------------------------------------- output
-    def save(self, base, ncolors=128):
+    def save(self, base, ncolors=256):
         """<base>.png (palette PNG) and the symbolic link <base>.gif -> <base>.png that the web pages ask for"""
         from PIL import Image
         buf = io.BytesIO()

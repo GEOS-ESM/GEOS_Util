@@ -144,11 +144,47 @@ VERIF = [('cc5_CERES_EBAF-4', 'CERES_EBAF-4 (5% Cld-Clr)'), ('CERES_EBAF-4', 'CE
 PRECIP_OBS = ['GPCP', 'CMAP', 'IMERG', 'ecinterim', 'MERRA-2', 'ERA5']
 TPW_OBS = ['SRB', 'ssmi', 'GSSTF', 'MAC-LWP', 'MERRA-2', 'ERA5']
 
+try:
+    from .pagespec import SPEC as _SPEC
+except Exception:                                    # pragma: no cover
+    _SPEC = {}
+
+
+def _from_spec(name, links=()):
+    s = _SPEC[name]
+    sec = [(e[0], e[1] or '', e[2]) if e[2] else (e[0], e[1] or '') for e in s['entries']]
+    return dict(title=s['title'], sels=[], sections=sec, links=list(links))
+
+
 LIST_PAGES = {
     'radiation': dict(title='Radiation', special='radiation'),
     'rad_toa': dict(title='TOA Radiative Fluxes', sels=['v'], sections=TOA, up='radiation', v_options=[v for v, _ in VERIF if not v.startswith('cc5_')]),
     'rad_surf': dict(title='Surface Radiative Fluxes', sels=['v'], sections=SURF_RAD, up='radiation', v_options=[v for v, _ in VERIF if not v.startswith('cc5_')]),
     'moist': dict(title='Moist Processes', sels=['p', 't'], sections=MOIST),
     'clouds': dict(title='Clouds', sels=['v'], sections=CLOUDS, v_options=['SRB', 'ISCCP', 'COADS', 'merra', 'MERRA-2', 'ERA5']),
+    'moist_conv': _from_spec('moist_conv') if 'moist_conv' in _SPEC else None,
+    'gwd': _from_spec('gwd', [('Horizontal Matrix', 'gwd_matrix')]) if 'gwd' in _SPEC else None,
     'surf': dict(title='Surface/2-D', sels=['v'], sections=SURF, v_options=['COADS', 'GSSTF', 'merra', 'MERRA-2', 'ERA5']),
 }
+
+# the surface page: the entries of the web page; the ones that the page shows grey get the name of the plot that would belong to them
+_HAND = {t: p for t, *r in [(e[0], e[1]) for e in SURF if isinstance(e, tuple)] for p in [r[0]]}
+_HAND.update({'Surface Eastward Wind (Land)': 'US_land_{v}', 'Surface Northward Wind (Land)': 'VS_land_{v}',
+              'Surface Eastward Wind (Ocean)': 'US_ocean_{v}', 'Surface Northward Wind (Ocean)': 'VS_ocean_{v}',
+              '10-meter Eastward Wind (Land)': 'U10M_land_{v}', '10-meter Northward Wind (Land)': 'V10M_land_{v}',
+              '10-meter Eastward Wind (Ocean)': 'U10M_ocean_{v}', '10-meter Northward Wind (Ocean)': 'V10M_ocean_{v}'})
+if 'surf' in _SPEC:
+    _sec = []
+    for lab, main, zon in _SPEC['surf']['entries']:
+        if not lab or lab.startswith('Home'):
+            continue
+        if main:
+            _sec.append((lab, main, zon) if zon else (lab, main))
+        else:
+            _sec.append((lab, _HAND.get(lab, '')))
+    LIST_PAGES['surf']['sections'] = _sec
+LIST_PAGES = {k: v for k, v in LIST_PAGES.items() if v}
+LIST_PAGES['moist']['links'] = [('Horizontal Matrix', 'moist_matrix'), ('Horizontal Tendencies Matrix (by source)', 'moist_tend_matrix'),
+                                ('Horizontal Tendencies Matrix (by species)', 'moist_tend_species_matrix'),
+                                ('Convective Mass Flux Diagnostics (3D)', 'moist_conv_matrix'),
+                                ('Convective Mass Flux Diagnostics (2D)', 'moist_conv')]

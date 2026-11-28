@@ -5,6 +5,8 @@
                       [-begdate YYYYMM -enddate YYYYMM] [-level L ...] [-stat BIAS STD RMS]
   quickplot.py obs    -source EXPDIR -season JAN DEC -out OUT/EXPID -year Y2026 [-j N] [-begdate YYYYMM -enddate YYYYMM]
                       [-name olr precip ...] [-cmpexp EXPDIR ...]       (genplot family: MERRA-2, ERA5, observations)
+  quickplot.py template -source EXPDIR -season JAN DEC -out OUT/EXPID -year Y2026 [-j N] [-name ...]
+                      (maps per level and zonal means of every field: hdiag_<EXPORT>.<GC>_<LEVEL|z>.<SEASON>)
   quickplot.py viewer -source EXPDIR -out OUT/EXPID         (the HTML pages of the plots found under OUT/EXPID)
 
 The plot files are written as <out>/hdiag_<STAT>_<CMP>_<EXPORT>.<GC>_<LEVEL>.<SEASON>.png with the link
@@ -44,6 +46,15 @@ def main(argv=None):
     o.add_argument('-name', nargs='+', help='plot names (default: all)')
     o.add_argument('-cmpexp', nargs='*', default=[], help='other experiments to compare with')
     o.add_argument('-nomasks', action='store_true', help='skip the plots with a land or ocean mask')
+    t = sub.add_parser('template')
+    t.add_argument('-source', required=True)
+    t.add_argument('-season', nargs='+', required=True)
+    t.add_argument('-out', required=True)
+    t.add_argument('-year', default='CLIM')
+    t.add_argument('-j', type=int, default=0)
+    t.add_argument('-begdate', type=int)
+    t.add_argument('-enddate', type=int)
+    t.add_argument('-name', nargs='+')
     v = sub.add_parser('viewer')
     v.add_argument('-source', required=True)
     v.add_argument('-out', required=True)
@@ -59,6 +70,10 @@ def main(argv=None):
         nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
         obsplots.run(args.source, args.out, args.season, nproc, args.begdate, args.enddate, args.name, args.cmpexp, args.year,
                      masks=not args.nomasks)
+    elif args.cmd == 'template':
+        from pyqp import tplplots
+        nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
+        tplplots.run(args.source, args.out, args.season, nproc, args.begdate, args.enddate, args.name, args.year)
     elif args.cmd == 'viewer':
         from pyqp.gencmp import Source
         from pyqp.viewer import write_viewer

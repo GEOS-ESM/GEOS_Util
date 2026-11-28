@@ -168,7 +168,7 @@ class GradsData:
                 n = int(w[i - 1])
                 y0, m0 = _parse_start(w[i + 1])
                 inc = w[i + 2].lower()
-                mm = re.fullmatch(r'(\d+)(mo|yr)', inc)
+                mm = re.fullmatch(r'(\d+)(mo|mon|yr)', inc)
                 if not mm:
                     raise ValueError('only monthly or yearly time steps are supported: %s' % inc)
                 step = int(mm.group(1)) * (12 if mm.group(2) == 'yr' else 1)

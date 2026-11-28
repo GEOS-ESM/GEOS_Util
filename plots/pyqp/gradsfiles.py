@@ -159,8 +159,8 @@ class HistoryRC:
         self._fields = out
         return out
 
-    def find(self, export, gc):
-        """(collection, alias, scale) of the first collection that holds EXPORT:GC (';'-joined rows are split)"""
+    def find_all(self, export, gc):
+        """(collection, alias, scale) of every collection that holds EXPORT:GC (';'-joined rows are split)"""
         for coll, rows in self.fields().items():
             for r in rows:
                 exps, gcs = r[0].split(';'), r[1].split(';')
@@ -169,5 +169,8 @@ class HistoryRC:
                     g = gcs[i] if i < len(gcs) else gcs[0]
                     if e == export and g == gc:
                         a = als[i] if i < len(als) and als[i] else e
-                        return coll, a, (r[3] or '1')
-        return None
+                        yield coll, a, (r[3] or '1')
+
+    def find(self, export, gc):
+        """(collection, alias, scale) of the first collection that holds EXPORT:GC"""
+        return next(self.find_all(export, gc), None)

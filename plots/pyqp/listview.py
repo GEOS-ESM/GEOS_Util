@@ -38,6 +38,8 @@ def options(spec, sel_name, files):
 def has_content(spec, files_by_season):
     if spec.get('special'):
         return False
+    if not spec.get('sels', ['v']):
+        return any(e[1] in fl or (len(e) > 2 and e[2] in fl) for fl in files_by_season.values() for e in _entries(spec))
     return any(options(spec, sel, files) for files in files_by_season.values() for sel in spec['sels'])
 
 
@@ -83,6 +85,15 @@ def render(expid, name, spec, year, season, sel, nav, files):
             else:
                 body += mk(e[1], e[0], e[2] if len(e) > 2 else None)
         body += '</ul>\n'
+        if spec.get('links'):
+            body += '<ul>\n'
+            for text, page in spec['links']:
+                tgt = nav['targets'].get(page)
+                if tgt:
+                    body += '     <li> <a href="%s.%s.%s.%s"> <b> %s </b> </a> </li>\n' % (page, year, season, tgt, text)
+                else:
+                    body += '     <li> <font color=#808080> <b> %s </b> </font> </li>\n' % text
+            body += '</ul>\n'
 
     # menus
     sels = spec.get('sels', ['v'])
@@ -112,7 +123,7 @@ function leapto(form)
             var ok = NAV[y][s][i];
             if (ok.indexOf(cur) < 0) cur = ok[0];
             parts.push(cur); }
-        window.location = "%s." + y + "." + s + "." + parts.join(".") + ".html"; }
+        window.location = "%s." + y + "." + s + (parts.length ? "." + parts.join(".") : "") + ".html"; }
 </script>""" % (json.dumps({y: {s: [nav['opts'][y][s].get(sn, []) for sn in sels] for s in nav['opts'][y]} for y in nav['opts']}),
                 json.dumps(selnames), name)
     return """<html><head><title>%(expid)s</title></head><body>
@@ -146,7 +157,7 @@ EXPID: &nbsp; <a href="../index.html" style="text-decoration: none"> <font color
 """ % dict(expid=expid, title=spec['title'], script=script, h=cells_h, cells=cells, body=body)
 
 
-def write_list_pages(root, expid, man):
+def write_list_pages(root, expid, man, extra_live=()):
     """writes pages/<name>.<year>.<SEASON>.<sel>[.<sel>].html; returns the names of the pages that have plots"""
     pdir = os.path.join(root, 'pages')
     files = {y: {s: set(f[:-len('.%s.gif' % s)] for f in fl if f.endswith('.%s.gif' % s)) for s, fl in ss.items()} for y, ss in man.items()}
@@ -156,11 +167,16 @@ def write_list_pages(root, expid, man):
             live.add(name)
     if 'rad_toa' in live or 'rad_surf' in live:
         live.add('radiation')
+    for name, spec in LIST_PAGES.items():                 # a page whose sub-pages exist is shown as well
+        if name not in live and any(p in extra_live for _, p in spec.get("links", [])):
+            live.add(name)
+    targets = {p: 'none.html' for p in extra_live}
+    targets.update({p: 'html' for p, s in LIST_PAGES.items() if p in live and not s.get('sels', ['v']) and not s.get('special')})
     for name, spec in LIST_PAGES.items():
         if name not in live:
             continue
         sels = spec.get('sels', ['v'])
-        nav = {'years': {y: list(ss) for y, ss in files.items()}, 'pages': live,
+        nav = {'years': {y: list(ss) for y, ss in files.items()}, 'pages': live, 'targets': targets,
                'opts': {y: {s: {sn: (options(spec, sn, fl) or ['none']) if not spec.get('special') else
                                 (['cc5_CERES_EBAF-4', 'CERES_EBAF-4', 'CERES_EBAF', 'ERBE', 'MERRA-2', 'ERA5'] if sn == 'v' else [])
                                 for sn in sels} for s, fl in ss.items()} for y, ss in files.items()}}
@@ -176,7 +192,8 @@ def write_list_pages(root, expid, man):
                 for combo in combos:
                     sel = dict(zip(sels, combo))
                     html = render(expid, name, spec, y, s, sel, nav, fl)
-                    with open(os.path.join(pdir, '%s.%s.%s.%s.html' % (name, y, s, '.'.join(combo))), 'w') as f:
+                    fname = '%s.%s.%s%s.html' % (name, y, s, ('.' + '.'.join(combo)) if combo else '')
+                    with open(os.path.join(pdir, fname), 'w') as f:
                         f.write(html)
                     if default is None:
                         default = html

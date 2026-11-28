@@ -84,3 +84,15 @@ def aave(a):
 def minmax(a):
     ok = np.isfinite(a)
     return (float(a[ok].min()), float(a[ok].max())) if ok.any() else (float('nan'), float('nan'))
+
+
+def aave_native(a, lat):
+    """area-weighted mean and standard deviation on the grid of the data itself (lat, lon), as GrADS 'stats' does"""
+    w = np.cos(np.deg2rad(np.asarray(lat)))[:, None] * np.ones((1, a.shape[1]))
+    ok = np.isfinite(a)
+    if not ok.any():
+        return float('nan'), float('nan')
+    ww = w[ok]
+    mean = float((a[ok] * ww).sum() / ww.sum())
+    msq = float((a[ok].astype(np.float64) ** 2 * ww).sum() / ww.sum())
+    return mean, float(np.sqrt(max(msq - mean * mean, 0.0)))

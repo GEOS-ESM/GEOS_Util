@@ -39,10 +39,18 @@ class Source:
         self._series = {}
 
     def locate(self, export, gc):
-        r = self.hist.find(export, gc)
-        if r is None:
+        """(collection, alias, scale); when several collections hold the export, the first one that has monthly files"""
+        first = None
+        for r in self.hist.find_all(export, gc):
+            first = first or r
+            try:
+                self.series(r[0])
+                return r
+            except Exception:
+                continue
+        if first is None:
             raise KeyError('%s:%s is not in %s' % (export, gc, self.hist.path))
-        return r
+        return first
 
     def series(self, coll):
         if coll not in self._series:

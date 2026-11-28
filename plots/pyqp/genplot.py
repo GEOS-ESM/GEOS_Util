@@ -164,7 +164,7 @@ def comparison_from_rc(rcpath, pdef):
     return Comparison(rc.obsnam, rc.obsdsc, ins, fn, 'OBS', 1.0)
 
 
-def seasonal(inputs, fn, season, scale=1.0):
+def seasonal(inputs, fn, season, scale=1.0, level=0):
     """seasonal mean over the calendar months of the season of fn(inputs) of ONE month each (a 2-D array and its grid)"""
     per_cal, lon, lat = [], None, None
     months = [k for k in season.months if all(k in i.series.files for i in inputs)]
@@ -176,7 +176,7 @@ def seasonal(inputs, fn, season, scale=1.0):
         for k in mm:
             fields = []
             for i in inputs:
-                a, lon, lat = i.series.read(k, i.name, 0)
+                a, lon, lat = i.series.read(k, i.name, level)
                 if lon[-1] - lon[0] >= 360.0 - 1e-6:           # the last longitude repeats the first
                     a, lon = a[:, :-1], lon[:-1]
                 fields.append(a * i.scale)
@@ -304,7 +304,7 @@ def compare_page(pdef, exp_in, exp, cmp_, season_name, outdir, rgb, begdate=None
         levs, cols_idx, _ = shades_field(mmin, mmax, float(ccint) if ccint else None)
     top_cols = [rgb01(rgb, i) for i in cols_idx]
 
-    ok = np.isfinite(qo) & (np.abs(qo) > 0)
+    ok = np.isfinite(qo)
     mean_m, std_m = grid.aave(np.where(ok, qm, np.nan))
     mean_o, std_o = grid.aave(np.where(ok, qo, np.nan))
     d0 = np.where(ok, qm - qo, np.nan)
