@@ -4,7 +4,7 @@ import time
 
 from .obs import verification_dir
 
-FAMILIES = ('iau', 'obs', 'template', 'horiz', 'quad', 'gwd', 'precip', 'tseries')
+FAMILIES = ('iau', 'obs', 'template', 'horiz', 'quad', 'gwd', 'precip', 'rad', 'tseries')
 
 
 def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), year='', cintdiff=True, families=FAMILIES, log=print):
@@ -58,6 +58,13 @@ def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), yea
         from .layout import plotdir
         log('--- precipitation pages')
         made = precip.run_all(Source(source), seasons, lambda s: plotdir(out, year, s), begdate, enddate, log=log)
+        total += len(made)
+    if 'rad' in families:
+        from . import rad
+        from .gencmp import Source
+        from .layout import plotdir
+        log('--- radiation zonal pages')
+        made = rad.run_all(Source(source), seasons, lambda s: plotdir(out, year, s), begdate, enddate, log=log)
         total += len(made)
     if 'tseries' in families and year != 'CLIM':
         from . import tseries
