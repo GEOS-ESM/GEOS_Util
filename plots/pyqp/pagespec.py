@@ -647,3 +647,19 @@ SPEC = {'aerosols_2d': {'kind': 'cells',
                                      ('TOPDIS', 'hdiag_TOPDIS.TURBULENCE')]}],
                 'kind': 'matrix',
                 'title': 'Turbulence Matrix'}}
+
+
+_QUAD_ROWS = [('Variance U-Wind', 'Var_U'), ('Variance V-Wind', 'Var_V'), ('Variance Kinetic Energy', 'Var_KE'), ('Variance Temperature', 'Var_T'),
+              ('Variance Specific Humidity', 'Var_QV'), ('Variance Heights', 'Var_H'), ('Variance Omega', 'Var_OMEGA'),
+              ('Covariance (u v)', 'Cov_U_V'), ('Covariance (v T)', 'Cov_V_T'), ('Covariance (v q)', 'Cov_V_QV'),
+              ('Covariance (w T)', 'Cov_OMEGA_T'), ('Covariance (w q)', 'Cov_OMEGA_QV')]
+_QUAD_H = [('Horz <br> %d mb' % lev, ['horiz_{c}_{b}%s_%d' % ('%s', lev)]) for lev in (850, 500, 200, 20)]
+SPEC['quads'] = {'kind': 'matrix', 'title': 'Quadratic Fields',
+                 'blocks': [{'title': 'Transient Waves',
+                             'columns': [('V-INT', ['zonal_{c}_{b}_vint']), ('Zonal <br> 1000-100 mb', ['zonal_{c}_{b}_100']),
+                                         ('Zonal <br> 1000-1 mb', ['zonal_{c}_{b}_1'])] +
+                                        [(h, [x % 'p']) for h, (x,) in _QUAD_H],
+                             'rows': _QUAD_ROWS},
+                            {'title': 'Stationary Waves',
+                             'columns': [(h, [x % 's']) for h, (x,) in _QUAD_H],
+                             'rows': _QUAD_ROWS}]}

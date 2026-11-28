@@ -132,10 +132,11 @@ class Page:
                 self.text(xr + 0.05, yt, trunc_label(levs[k]), size=size)
             yb = yt
 
-    def hbar(self, levs, rgb_cols, xmid=4.25, ymid=0.4, snum=0.55):
+    def hbar(self, levs, rgb_cols, xmid=4.25, ymid=0.4, snum=0.55, xwid=None, height=0.2):
         n = len(rgb_cols)
-        ywid, xwid = 0.4, min(0.8, self.W * 0.8 / n)
-        yoff = 0.2
+        ywid = 0.4
+        xwid = xwid or min(0.8, self.W * 0.8 / n)
+        yoff = height
         xl = xmid - xwid * n / 2
         yb, yt = ymid, ymid + yoff
         size = 7.0 * snum / 0.8

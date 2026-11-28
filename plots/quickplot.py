@@ -72,7 +72,7 @@ def main(argv=None):
     al.add_argument('-enddate', type=int)
     al.add_argument('-cmpexp', nargs='*', default=[])
     al.add_argument('-cintdiff', default='ON')
-    al.add_argument('-family', nargs='+', default=['iau', 'obs', 'template', 'horiz'])
+    al.add_argument('-family', nargs='+', default=["iau", "obs", "template", "horiz", "quad", "tseries"])
     hc = sub.add_parser('horiz')
     hc.add_argument('-source', required=True)
     hc.add_argument('-season', nargs='+', required=True)
@@ -82,6 +82,15 @@ def main(argv=None):
     hc.add_argument('-begdate', type=int)
     hc.add_argument('-enddate', type=int)
     hc.add_argument('-cmpexp', nargs='*', default=[])
+    qd = sub.add_parser('quad')
+    qd.add_argument('-source', required=True)
+    qd.add_argument('-season', nargs='+', required=True)
+    qd.add_argument('-out', required=True)
+    qd.add_argument('-year', default='CLIM')
+    qd.add_argument('-j', type=int, default=0)
+    qd.add_argument('-begdate', type=int)
+    qd.add_argument('-enddate', type=int)
+    qd.add_argument('-cmpexp', nargs='*', default=[])
     v = sub.add_parser('viewer')
     v.add_argument('-source', required=True)
     v.add_argument('-out', required=True)
@@ -115,6 +124,10 @@ def main(argv=None):
         from pyqp import hcmpplots
         nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
         hcmpplots.run(args.source, args.out, args.season, nproc, args.begdate, args.enddate, [c.split(':')[0] for c in args.cmpexp], args.year)
+    elif args.cmd == 'quad':
+        from pyqp import quadplots
+        nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
+        quadplots.run(args.source, args.out, args.season, nproc, args.begdate, args.enddate, [c.split(':')[0] for c in args.cmpexp], args.year)
     elif args.cmd == 'viewer':
         from pyqp.gencmp import Source
         from pyqp.viewer import write_viewer

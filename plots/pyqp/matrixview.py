@@ -16,6 +16,8 @@ def _bg(i):
 
 def _file(base, cmp_, suffix):
     """hdiag_<EXPORT>.<GC> + _<suffix>; with a comparison hdiag_<CMP>_<EXPORT>.<GC>; horiz_{c}_<pname> + _<suffix>"""
+    if '{b}' in suffix:                       # the column gives the whole name (quadratic fields: zonal_{c}_{b}_100 ...)
+        return suffix.format(c=cmp_ if cmp_ and cmp_ != 'none' else 'MERRA-2', b=base)
     if '{c}' in base:
         return base.format(c=cmp_ if cmp_ and cmp_ != 'none' else 'MERRA-2') + '_' + suffix
     if cmp_ and cmp_ != 'none':
@@ -23,8 +25,13 @@ def _file(base, cmp_, suffix):
     return base + '_' + suffix
 
 
+def _with_c(spec):
+    return any('{c}' in (r[1] or '') for b in spec['blocks'] for r in b['rows']) or \
+        any('{c}' in s for b in spec['blocks'] for col in b['columns'] for s in col[1])
+
+
 def cmp_options(spec, files):
-    horiz = any('{c}' in (r[1] or '') for b in spec['blocks'] for r in b['rows'])
+    horiz = _with_c(spec)
     out = [] if horiz else ['none']
     for c in (CMP_CANDIDATES + ['ecinterim', 'merra', 'ncep', 'gdas1', 'ecops'] if horiz else CMP_CANDIDATES):
         if any(_file(r[1], c, s) in files for b in spec['blocks'] for r in b['rows'] if r[1] for col in b['columns'] for s in col[1]):
@@ -33,13 +40,13 @@ def cmp_options(spec, files):
 
 
 def has_content(spec, files):
-    return any(r[1] and _file(r[1], 'MERRA-2' if '{c}' in r[1] else 'none', s) in files for b in spec['blocks'] for r in b['rows'] for col in b['columns'] for s in col[1])
+    return any(r[1] and _file(r[1], 'MERRA-2' if _with_c(spec) else 'none', s) in files for b in spec['blocks'] for r in b['rows'] for col in b['columns'] for s in col[1])
 
 
 def render(expid, name, spec, year, season, cmp_, nav, files):
     tables = ''
     for b in spec['blocks']:
-        h = ['<table cellspacing=1 cellpadding=8 border=12 bordercolor=#497fbf width=85%>\n<tr>\n   <th align=center                  > Field                  </th>\n']
+        h = ['<h3>%s</h3>\n' % b['title'] if b.get('title') else '', '<table cellspacing=1 cellpadding=8 border=12 bordercolor=#497fbf width=85%>\n<tr>\n   <th align=center                  > Field                  </th>\n']
         for i, (head, _) in enumerate(b['columns']):
             h.append('   <th align=center bgcolor = %s> %s </th>' % (_bg(i), head.replace('Zonal Linear/Log', 'Zonal <br> Linear/Log')))
         h.append(' </tr>\n')

@@ -4,7 +4,7 @@ import time
 
 from .obs import verification_dir
 
-FAMILIES = ('iau', 'obs', 'template', 'horiz', 'tseries')
+FAMILIES = ('iau', 'obs', 'template', 'horiz', 'quad', 'tseries')
 
 
 def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), year='', cintdiff=True, families=FAMILIES, log=print):
@@ -34,6 +34,12 @@ def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), yea
         from . import hcmpplots
         log('--- prognostic horizontal comparisons')
         ok, err = hcmpplots.run(source, out, seasons, nproc, begdate, enddate, list(cmpexps), year, cintdiff, log=log)
+        total += ok
+        errors += err
+    if 'quad' in families:
+        from . import quadplots
+        log('--- variances and covariances')
+        ok, err = quadplots.run(source, out, seasons, nproc, begdate, enddate, list(cmpexps), year, log=log)
         total += ok
         errors += err
     if 'tseries' in families and year != 'CLIM':
