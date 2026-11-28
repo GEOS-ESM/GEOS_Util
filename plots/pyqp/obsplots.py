@@ -11,7 +11,7 @@ from .layout import plotdir
 import traceback
 import warnings
 
-from . import genplot
+from . import closeness, genplot
 from .gencmp import Source
 from .gradsfiles import read_rgb
 from .obs import rcs_for, verification_dir
@@ -43,8 +43,23 @@ def available(pdef, exp):
 
 def _run(task):
     key, season = task
-    d = _G['reg'][key]
+    import copy
+    d0 = _G['reg'][key]
     exp = _G['exp']
+    done, errs = [], []
+    if d0.math == 'LOG':                                  # genplot makes the log plot and then the linear one
+        for variant in ('LOG', None):
+            d = copy.copy(d0)
+            d.math = variant
+            t, dn, er = _run_one(d, task, exp)
+            done += dn
+            errs += er
+        return task, done, errs
+    return _run_one(d0, task, exp)
+
+
+def _run_one(d, task, exp):
+    key, season = task
     done, errs = [], []
     try:
         exp_in = genplot.model_inputs(exp, d)
@@ -70,6 +85,15 @@ def _run(task):
             done.append(os.path.basename(png))
         except Exception as e:
             errs.append('%s %s %s: %r' % (key, c.tag, season, e))
+    # closeness of the comparison experiments to MERRA-2, ERA5 and the observations
+    for c in [x for x in todo if x.kind == 'M']:
+        for r in [x for x in todo if x.kind in ('A', 'V', 'OBS') and x.tag != c.tag]:
+            try:
+                lev = 'DLEVS'
+                png, info = closeness.closeness_page(d, exp_in, exp, c, r, season, outdir, _G['rgb'], _G['beg'], _G['end'], levtype=lev)
+                done.append(os.path.basename(png))
+            except Exception as e:
+                errs.append('%s %s closeness to %s %s: %r' % (key, c.tag, r.tag, season, e))
     return task, done, errs
 
 

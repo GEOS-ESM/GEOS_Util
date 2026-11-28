@@ -23,6 +23,7 @@ class PlotDef:
     def __init__(self, name):
         self.name = name
         self.exports = []        # [(export, gc)]
+        self.alt = []            # the same in the other naming (-ALT_EXPORT: GOCART or GOCART-2G)
         self.obs = []            # [(export, gc)] (the exports when empty)
         self.scale = 1.0
         self.prefix = None
@@ -43,7 +44,8 @@ def _pairs(words):
     out = []
     for w in words:
         e, _, g = w.partition(':')
-        out.append((e, g))
+        g, _, suf = g.partition(':')
+        out.append((e, g, suf))
     return out
 
 
@@ -57,7 +59,7 @@ def load_registry(script=None):
         if m:
             env[m.group(1)] = m.group(2)
             continue
-        m = re.search(r'run genplot\s+(.*?)(?:-SEASON|")', line)
+        m = re.search(r'run genplot(?:_2G)?\s+(.*?)(?:-SEASON|\$INFO|")', line)
         if not m:
             continue
         args = m.group(1).replace('$EXPORTS', env.get('EXPORTS', '')).replace('$OBS', env.get('OBS', '')).split()
@@ -73,6 +75,8 @@ def load_registry(script=None):
                 d.exports = _pairs(vals)
             elif opt == '-OBS':
                 d.obs = _pairs(vals)
+            elif opt == '-ALT_EXPORT':
+                d.alt = _pairs(vals)
             elif opt == '-SCALE':
                 d.scale = safe_num(vals[0])
             elif opt == '-PREFIX':
@@ -131,11 +135,18 @@ class Comparison:
 
 
 def model_inputs(src, pdef):
-    out = []
-    for ex, gc in pdef.exports:
-        coll, alias, scale = src.locate(ex, gc)
-        out.append(Input(src.series(coll), alias, scale))
-    return out
+    def build(exports):
+        out = []
+        for ex, gc, suf in exports:
+            coll, alias, scale = src.locate(ex, gc, suf)
+            out.append(Input(src.series(coll), alias, scale))
+        return out
+    try:
+        return build(pdef.exports)
+    except Exception:
+        if not pdef.alt:
+            raise
+        return build(pdef.alt)
 
 
 def comparison_from_source(src, pdef, kind):
@@ -149,7 +160,7 @@ def comparison_from_rc(rcpath, pdef):
     rc = VerificationRC(rcpath)
     wanted = pdef.obs or pdef.exports
     ins = []
-    for ex, gc in wanted:
+    for ex, gc, suf in wanted:
         e = rc.find(ex, gc)
         if e is None:
             raise KeyError('%s:%s not in %s' % (ex, gc, rcpath))
@@ -284,6 +295,8 @@ def compare_page(pdef, exp_in, exp, cmp_, season_name, outdir, rgb, begdate=None
 
     qm = apply_mask(grid.to_plot_grid(qm, lon_e, lat_e), pdef) * fact
     qo = apply_mask(grid.to_plot_grid(qo, lon_c, lat_c), pdef) * fact
+    if pdef.math == 'LOG':
+        qm, qo = (np.log10(np.where(a > 0, a, np.nan)) for a in (qm, qo))
 
     mn, mx = grid.minmax(qm)
     qmax = max(abs(mn), abs(mx))
