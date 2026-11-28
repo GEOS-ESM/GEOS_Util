@@ -2,6 +2,8 @@
 import multiprocessing as mp
 import os
 import time
+
+from .layout import plotdir
 import warnings
 
 from . import template
@@ -21,7 +23,7 @@ def _run(task):
     idx, season = task
     d = _G['reg'][idx]
     try:
-        made, msgs = template.make_plots(_G['exp'], d, season, os.path.join(_G['out'], _G['year'], season), _G['rgb'], _G['beg'], _G['end'])
+        made, msgs = template.make_plots(_G['exp'], d, season, plotdir(_G['out'], _G['year'], season), _G['rgb'], _G['beg'], _G['end'])
     except Exception as e:
         return task, [], ['%s: %s' % (d.label, str(e)[:100])]
     return task, made, msgs

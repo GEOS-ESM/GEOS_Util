@@ -1,0 +1,40 @@
+"""Everything the python quickplot makes for an experiment, in one call (what the post job runs)."""
+import os
+import time
+
+from .obs import verification_dir
+
+FAMILIES = ('iau', 'obs', 'template', 'horiz')
+
+
+def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), year='', cintdiff=True, families=FAMILIES, log=print):
+    t0 = time.time()
+    total = 0
+    errors = []
+    if 'iau' in families:
+        from . import iau
+        cmp_ = os.path.join(verification_dir(), 'MERRA2_MEANS')
+        log('--- IAU error pages vs MERRA-2')
+        ok, err = iau.run(source, cmp_, out, seasons, nproc, begdate, enddate, year=year, log=log)
+        total += ok
+        errors += err
+    if 'obs' in families:
+        from . import obsplots
+        log('--- comparisons with MERRA-2, ERA5, observations and %d experiments' % len(cmpexps))
+        ok, err = obsplots.run(source, out, seasons, nproc, begdate, enddate, None, list(cmpexps), year, cintdiff=cintdiff, log=log)
+        total += ok
+        errors += err
+    if 'template' in families:
+        from . import tplplots
+        log('--- maps and zonal means of every field')
+        ok, err = tplplots.run(source, out, seasons, nproc, begdate, enddate, None, year, log=log)
+        total += ok
+        errors += err
+    if 'horiz' in families:
+        from . import hcmpplots
+        log('--- prognostic horizontal comparisons')
+        ok, err = hcmpplots.run(source, out, seasons, nproc, begdate, enddate, list(cmpexps), year, cintdiff, log=log)
+        total += ok
+        errors += err
+    log('=== %d plots in %.0f s, %d messages' % (total, time.time() - t0, len(errors)))
+    return total, errors

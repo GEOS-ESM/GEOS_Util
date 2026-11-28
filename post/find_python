@@ -1,10 +1,15 @@
 #!/bin/bash
 # find_python: print the path of a python3 that has numpy, netCDF4 and h5py (needed by time_ave.py and tem.py).
 # Order: $POST_PYTHON, python/GEOSpyD from the module system, python3 in the PATH, the GEOSpyD install of NCCS.
+# Usage: find_python [plots]
 # The test is made with the model's LD_LIBRARY_PATH removed, as time_ave.py is run.  Prints nothing if none is found.
 
+# with the argument "plots" the python must also have matplotlib, PIL and cartopy (plots/quickplot.py)
+MODULES='numpy, netCDF4, h5py'
+if [ "$1" = "plots" ]; then MODULES='numpy, netCDF4, h5py, matplotlib, PIL, cartopy'; fi
+
 works() {
-    [ -n "$1" ] && [ -x "$1" ] && env -u LD_LIBRARY_PATH -u PYTHONPATH -u PYTHONHOME "$1" -c 'import numpy, netCDF4, h5py' >/dev/null 2>&1
+    [ -n "$1" ] && [ -x "$1" ] && env -u LD_LIBRARY_PATH -u PYTHONPATH -u PYTHONHOME "$1" -c "import $MODULES" >/dev/null 2>&1
 }
 
 if works "$POST_PYTHON"; then echo "$POST_PYTHON"; exit 0; fi

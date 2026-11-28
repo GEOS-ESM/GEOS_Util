@@ -6,6 +6,8 @@ comparison datasets of quickplot), the observations of the VERIFICATION rc files
 import multiprocessing as mp
 import os
 import time
+
+from .layout import plotdir
 import traceback
 import warnings
 
@@ -59,7 +61,7 @@ def _run(task):
             todo.append(genplot.comparison_from_rc(rcp, d))
         except Exception:
             pass
-    outdir = os.path.join(_G['out'], _G['year'], season)
+    outdir = plotdir(_G['out'], _G['year'], season)
     for c in todo:
         try:
             lev = 'DLEVS' if c.kind in ('A', 'OBS') else 'ALEVS'

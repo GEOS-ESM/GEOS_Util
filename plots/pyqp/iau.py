@@ -5,6 +5,8 @@ import multiprocessing as mp
 import os
 import time
 
+from .layout import plotdir
+
 from .viewer import LEVELS, PAGES
 
 VARIABLES = [(f['export'], f['gc']) for f in PAGES['IAU_Error_Analysis']['fields'] if f['export']]
@@ -13,13 +15,22 @@ STATS = ['BIAS', 'STD', 'RMS']
 _G = {}
 
 
-def tasks(seasons, levels=None, variables=None, stats=None):
-    """one task per (season, variable, level); the statistics of a task are made together"""
+ZONAL_CONFIGS = {'DQVDT_ANA': [(10.0, 'OFF')]}              # the others: (30, log), (10, linear), (0.1, log)
+ZONAL_DEFAULT = [(30.0, 'ON'), (10.0, 'OFF'), (0.1, 'ON')]
+
+
+def tasks(seasons, levels=None, variables=None, stats=None, maps=True, zonal=True):
+    """one task per (season, variable, level) for the maps (the statistics of a task are made together) and one per
+    (season, variable, statistic) for the zonal cross sections"""
     out = []
     for s in seasons:
         for (ex, gc) in (variables or VARIABLES):
-            for lev in (levels or LEVELS):
-                out.append((s, ex, gc, lev, tuple(stats or STATS)))
+            if maps:
+                for lev in (levels or LEVELS):
+                    out.append((s, ex, gc, lev, tuple(stats or STATS)))
+            if zonal:
+                for st in (stats or STATS):
+                    out.append((s, ex, gc, 'z', (st,)))
     return out
 
 
@@ -39,9 +50,19 @@ def _run(task):
     from .gencmp import map_page
     s, ex, gc, lev, stats = task
     done, err = [], None
+    if lev == 'z':
+        from .iauz import zonal_page
+        for ptop, zlog in ZONAL_CONFIGS.get(ex, ZONAL_DEFAULT):
+            try:
+                p, _ = zonal_page(_G['exp'], _G['cmp'], ex, gc, stats[0], s, ptop, zlog, plotdir(_G['out'], _G['year'], s),
+                                  _G['rgb'], _G['beg'], _G['end'])
+                done.append(os.path.basename(p))
+            except Exception as e:
+                err = '%s %s:%s zonal %s %s %s: %r' % (s, ex, gc, stats[0], ptop, zlog, e)
+        return task, done, err
     for st in stats:
         try:
-            p, _ = map_page(_G['exp'], _G['cmp'], ex, gc, lev, s, st, os.path.join(_G['out'], _G['year'], s), _G['rc'], _G['rgb'],
+            p, _ = map_page(_G['exp'], _G['cmp'], ex, gc, lev, s, st, plotdir(_G['out'], _G['year'], s), _G['rc'], _G['rgb'],
                             begdate=_G['beg'], enddate=_G['end'], level_name='%g' % lev)
             done.append(os.path.basename(p))
         except Exception as e:                      # keep going: a missing level or field is reported at the end
@@ -51,8 +72,8 @@ def _run(task):
 
 
 def run(exp_path, cmp_path, outdir, seasons, nproc=1, begdate=None, enddate=None, levels=None, variables=None,
-        stats=None, log=print, year='CLIM'):
-    tl = tasks(seasons, levels, variables, stats)
+        stats=None, log=print, year='CLIM', maps=True, zonal=True):
+    tl = tasks(seasons, levels, variables, stats, maps, zonal)
     os.makedirs(outdir, exist_ok=True)
     t0 = time.time()
     n = ok = 0

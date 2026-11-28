@@ -1659,6 +1659,56 @@ else
     endif
 endif
 
+# Python quickplot (PLOT_ENGINE: python in plot.rc): one batch job makes all the plots of the seasons
+# ---------------------------------------------------------------------------------
+set PLOTENGINE = `grep '^[[:space:]]*PLOT_ENGINE:' plot.rc | grep -v '#' | cut -d':' -f2 | tr "[:upper:]" "[:lower:]"`
+set PLOTENGINE = `echo $PLOTENGINE`
+if( "$PLOTENGINE" == "python" && "$batch_cmd" == "sbatch" ) then
+
+    set pyplot = `$GEOSUTIL/post/find_python plots`
+    if( "$pyplot" == "" ) then
+        echo "PLOT_ENGINE is python, but no python with numpy, netCDF4 and matplotlib was found (set POST_PYTHON in post.rc)"
+        echo "Using the GrADS quickplot instead"
+        set PLOTENGINE = grads
+    endif
+endif
+
+if( "$PLOTENGINE" == "python" && "$batch_cmd" == "sbatch" ) then
+
+    set datetime = `date +%Y%m%d_%H%M%S`
+    set ofile_season = `echo ${season} | sed 's/ /_/g'`
+    set pjob = gcm_pyplot_${ofile_season}.${datetime}.j
+    set bname = `echo ${expid}_PYPLT | cut -b1-15`
+
+    if( $BEGDATE != "NULL" ) set begplt = $BEGDATE
+    if( $BEGDATE == "NULL" ) set begplt = $begdate
+    if( $ENDDATE != "NULL" ) set endplt = $ENDDATE
+    if( $ENDDATE == "NULL" ) set endplt = $enddate
+
+    # the batch header of the experiment's plot jobs, with the name and the output of this job
+    /bin/rm -f $pjob
+    echo '#\!/bin/csh -f' > $pjob
+    grep '^#SBATCH' gcm_plot.tmpl | sed -e "s|--job-name=.*|--job-name=$bname|" -e "s|--output=.*|--output=pyplot_${ofile_season}.${datetime}.o%j|" >> $pjob
+    cat >> $pjob << EOF
+
+umask 022
+limit stacksize unlimited
+setenv HDF5_USE_FILE_LOCKING FALSE
+setenv GEOSUTIL $GEOSUTIL
+cd $SOURCE/plot
+/bin/mkdir -p $plotsdir
+
+$pyplot $GEOSUTIL/plots/quickplot.py all -source $SOURCE -season $season -out $plotsdir -flat -begdate $begplt -enddate $endplt $CMPEXP $OPTIONS
+
+set MOVE = \`grep PLOT_MOVE: $SOURCE/plot/plot.rc | cut -d'#' -f1 | cut -d':' -f2\`
+if( \$MOVE[1] == 'ON' ) sbatch $SOURCE/plot/gcm_moveplot.j
+EOF
+    chmod 755 $pjob
+    echo "Submitting Python Plot Job: $pjob for ${season}"
+    $batch_cmd $pjob
+
+else
+
 # Create Plot Lists
 # ---------------------------------------------------------------------------------
          $GEOSUTIL/plots/configure
@@ -1770,6 +1820,8 @@ end
 
 
 
+
+endif # End PLOT_ENGINE test
 
 endif # End season     test
 end   # End checkdates loop

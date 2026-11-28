@@ -9,6 +9,8 @@ import numpy as np
 
 LON025 = np.arange(0.0, 360.0, 0.25)
 LAT025 = np.arange(-90.0, 90.0001, 0.25)
+LON0625 = np.arange(0.0, 360.0, 0.625)           # the MERRA-2 grid of the prognostic comparisons
+LAT05 = np.arange(-90.0, 90.0001, 0.5)
 
 
 def _bessel_weights(t):
@@ -52,16 +54,21 @@ def _axis(a, x0, dx, xdst, axis, periodic):
     return bess, lin
 
 
-def to_plot_grid(a, lon, lat):
-    """to a 0.25 degree grid, longitudes 0..359.75 (undefined values stay undefined)"""
+def to_grid(a, lon, lat, lon_dst, lat_dst):
+    """to a regular grid (undefined values stay undefined); longitudes of the destination are 0..360"""
     lon = np.asarray(lon) % 360.0
     order = np.argsort(lon)
     lon, a = lon[order], a[:, order]
     dlon, dlat = float(lon[1] - lon[0]), float(lat[1] - lat[0])
-    b1, l1 = _axis(a, float(lon[0]), dlon, LON025, 1, True)
-    bb, _ = _axis(b1, float(lat[0]), dlat, LAT025, 0, False)
-    _, ll = _axis(l1, float(lat[0]), dlat, LAT025, 0, False)
+    b1, l1 = _axis(a, float(lon[0]), dlon, lon_dst, 1, True)
+    bb, _ = _axis(b1, float(lat[0]), dlat, lat_dst, 0, False)
+    _, ll = _axis(l1, float(lat[0]), dlat, lat_dst, 0, False)
     return np.where(np.isfinite(bb), bb, ll)
+
+
+def to_plot_grid(a, lon, lat):
+    """to a 0.25 degree grid, longitudes 0..359.75 (undefined values stay undefined)"""
+    return to_grid(a, lon, lat, LON025, LAT025)
 
 
 def weights():

@@ -7,6 +7,9 @@
                       [-name olr precip ...] [-cmpexp EXPDIR ...]       (genplot family: MERRA-2, ERA5, observations)
   quickplot.py template -source EXPDIR -season JAN DEC -out OUT/EXPID -year Y2026 [-j N] [-name ...]
                       (maps per level and zonal means of every field: hdiag_<EXPORT>.<GC>_<LEVEL|z>.<SEASON>)
+  quickplot.py all    -source EXPDIR -season DJF JJA -out EXPDIR/plots_CLIM [-flat] [-begdate YYYYMM -enddate YYYYMM]
+                      [-cmpexp EXPDIR ...] [-cintdiff ON] [-ncpus N] [-family iau obs template horiz]
+                      (all plot families; -flat writes <out>/<name>.gif as the GrADS quickplot did: what gcmpost.script runs)
   quickplot.py viewer -source EXPDIR -out OUT/EXPID         (the HTML pages of the plots found under OUT/EXPID)
 
 The plot files are written as <out>/hdiag_<STAT>_<CMP>_<EXPORT>.<GC>_<LEVEL>.<SEASON>.png with the link
@@ -35,6 +38,8 @@ def main(argv=None):
     a.add_argument('-enddate', type=int)
     a.add_argument('-level', nargs='+', type=float)
     a.add_argument('-stat', nargs='+', choices=['BIAS', 'STD', 'RMS'])
+    a.add_argument('-nomaps', action='store_true', help='only the zonal cross sections')
+    a.add_argument('-nozonal', action='store_true', help='only the maps')
     o = sub.add_parser('obs')
     o.add_argument('-source', required=True)
     o.add_argument('-season', nargs='+', required=True)
@@ -55,16 +60,41 @@ def main(argv=None):
     t.add_argument('-begdate', type=int)
     t.add_argument('-enddate', type=int)
     t.add_argument('-name', nargs='+')
+    al = sub.add_parser('all')
+    al.add_argument('-source', required=True)
+    al.add_argument('-season', nargs='+', required=True)
+    al.add_argument('-out', required=True)
+    al.add_argument('-year', default='')
+    al.add_argument('-flat', action='store_true', help='plots directly in -out (the default for -year \'\')')
+    al.add_argument('-j', type=int, default=0)
+    al.add_argument('-ncpus', type=int, default=0, help='as the PLOT_OPTIONS of plot.rc: number of workers')
+    al.add_argument('-begdate', type=int)
+    al.add_argument('-enddate', type=int)
+    al.add_argument('-cmpexp', nargs='*', default=[])
+    al.add_argument('-cintdiff', default='ON')
+    al.add_argument('-family', nargs='+', default=['iau', 'obs', 'template', 'horiz'])
+    hc = sub.add_parser('horiz')
+    hc.add_argument('-source', required=True)
+    hc.add_argument('-season', nargs='+', required=True)
+    hc.add_argument('-out', required=True)
+    hc.add_argument('-year', default='CLIM')
+    hc.add_argument('-j', type=int, default=0)
+    hc.add_argument('-begdate', type=int)
+    hc.add_argument('-enddate', type=int)
+    hc.add_argument('-cmpexp', nargs='*', default=[])
     v = sub.add_parser('viewer')
     v.add_argument('-source', required=True)
     v.add_argument('-out', required=True)
-    args = ap.parse_args(argv)
+    args, extra = ap.parse_known_args(argv)
+    if extra:
+        print('quickplot.py: ignored options: %s' % ' '.join(extra))
 
     if args.cmd == 'iau':
         from pyqp import iau
         nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
         beg, end = args.begdate, args.enddate
-        iau.run(args.source, args.cmp, args.out, args.season, nproc, beg, end, args.level, None, args.stat, year=args.year)
+        iau.run(args.source, args.cmp, args.out, args.season, nproc, beg, end, args.level, None, args.stat, year=args.year,
+                maps=not args.nomaps, zonal=not args.nozonal)
     elif args.cmd == 'obs':
         from pyqp import obsplots
         nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
@@ -74,6 +104,17 @@ def main(argv=None):
         from pyqp import tplplots
         nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
         tplplots.run(args.source, args.out, args.season, nproc, args.begdate, args.enddate, args.name, args.year)
+    elif args.cmd == 'all':
+        from pyqp import runall
+        nproc = args.j or args.ncpus or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
+        cmpexps = [c.split(':')[0] for c in args.cmpexp]
+        year = '' if args.flat else args.year
+        tot, err = runall.run(args.source, args.out, args.season, nproc, args.begdate, args.enddate, cmpexps, year,
+                              args.cintdiff.upper() != 'OFF', tuple(args.family))
+    elif args.cmd == 'horiz':
+        from pyqp import hcmpplots
+        nproc = args.j or min(32, max(1, len(os.sched_getaffinity(0)) // 2))
+        hcmpplots.run(args.source, args.out, args.season, nproc, args.begdate, args.enddate, [c.split(':')[0] for c in args.cmpexp], args.year)
     elif args.cmd == 'viewer':
         from pyqp.gencmp import Source
         from pyqp.viewer import write_viewer

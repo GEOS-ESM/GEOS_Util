@@ -15,22 +15,25 @@ def _bg(i):
 
 
 def _file(base, cmp_, suffix):
-    """hdiag_<EXPORT>.<GC> + _<suffix>; with a comparison hdiag_<CMP>_<EXPORT>.<GC>"""
+    """hdiag_<EXPORT>.<GC> + _<suffix>; with a comparison hdiag_<CMP>_<EXPORT>.<GC>; horiz_{c}_<pname> + _<suffix>"""
+    if '{c}' in base:
+        return base.format(c=cmp_ if cmp_ and cmp_ != 'none' else 'MERRA-2') + '_' + suffix
     if cmp_ and cmp_ != 'none':
         base = 'hdiag_%s_%s' % (cmp_, base[len('hdiag_'):])
     return base + '_' + suffix
 
 
 def cmp_options(spec, files):
-    out = ['none']
-    for c in CMP_CANDIDATES:
+    horiz = any('{c}' in (r[1] or '') for b in spec['blocks'] for r in b['rows'])
+    out = [] if horiz else ['none']
+    for c in (CMP_CANDIDATES + ['ecinterim', 'merra', 'ncep', 'gdas1', 'ecops'] if horiz else CMP_CANDIDATES):
         if any(_file(r[1], c, s) in files for b in spec['blocks'] for r in b['rows'] if r[1] for col in b['columns'] for s in col[1]):
             out.append(c)
-    return out
+    return out or ['MERRA-2']
 
 
 def has_content(spec, files):
-    return any(r[1] and _file(r[1], 'none', s) in files for b in spec['blocks'] for r in b['rows'] for col in b['columns'] for s in col[1])
+    return any(r[1] and _file(r[1], 'MERRA-2' if '{c}' in r[1] else 'none', s) in files for b in spec['blocks'] for r in b['rows'] for col in b['columns'] for s in col[1])
 
 
 def render(expid, name, spec, year, season, cmp_, nav, files):

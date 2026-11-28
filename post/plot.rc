@@ -29,6 +29,11 @@
 #                                  Note:  moveplot options may be appended (e.g., ON -expid NEWID )
 #
 #        PLOT_JOBS:         15 ... Number of Batch Plot Jobs to Submit for Processing
+#
+#      PLOT_ENGINE:     python ... Python quickplot (plots/quickplot.py all): ONE batch job per set of seasons, plots written as
+#                       <name>.gif (links to PNG files) into plots_CLIM / plots_Y<year>; PLOT_JOBS is not used.
+#                       Options of PLOT_OPTIONS that the python plots know: -begdate -enddate -cintdiff -ncpus; the others are ignored.
+#                       Leave empty (or grads) for the GrADS quickplot
 # ---------------------------------------------------------------------------------------------------
 
    PLOT_STATUS: ON
@@ -39,3 +44,4 @@ PLOT_FREQUENCY: CLIM
      PLOT_MISC: MISC
      PLOT_MOVE: OFF
      PLOT_JOBS: 10
+   PLOT_ENGINE: grads

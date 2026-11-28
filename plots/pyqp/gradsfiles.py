@@ -28,7 +28,7 @@ HATCH = {1: '--', 2: '..', 3: '\\\\\\', 4: '||', 5: '////', 6: 'xx', 7: '++'}
 
 def read_rgb(path=None):
     path = path or os.path.join(geosutil_plots(), 'grads_util', 'rgbset.gs')
-    rgb = RGB({0: (255, 255, 255), 1: (0, 0, 0)})
+    rgb = RGB({0: (255, 255, 255), 1: (0, 0, 0), 84: (204, 204, 204), 85: (137, 137, 137)})
     rgb.tiles = {}
     tiles = {}
     for line in open(path):

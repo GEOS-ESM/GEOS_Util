@@ -194,7 +194,7 @@ foreach season ($seasons)
          if( $n2 > $num ) @ n2 = $num
          while ( $n2 <= $num )
              echo Syncing ${season} Files: $n1 $n2 to $webid@${server}:${www}/${webdir}/${season}
-             rsync -avx ${files[$n1-$n2]} $webid@${server}:${www}/${webdir}/${season}
+             rsync -avxL ${files[$n1-$n2]} $webid@${server}:${www}/${webdir}/${season}
                  @ n = $n1
                  while( $n <= $n2 )
                  set tfiles = `echo $tfiles | grep -v ${files[$n]}`
@@ -292,7 +292,7 @@ foreach MISC_PLOT ($MISC_PLOTS)
      if( $n2 > $num ) @ n2 = $num
      while ( $n2 <= $num )
          echo Syncing ${MISC_PLOT} Files: $n1 $n2 to $webid@${server}:${www}/${webdir}
-         rsync -avx ${files[$n1-$n2]} $webid@${server}:${www}/${webdir}
+         rsync -avxL ${files[$n1-$n2]} $webid@${server}:${www}/${webdir}
              @ n = $n1
              while( $n <= $n2 )
              set tfiles = `echo $tfiles | grep -v ${files[$n]}`
@@ -318,7 +318,7 @@ wait
      if( $n2 > $num ) @ n2 = $num
      while ( $n2 <= $num )
          echo Syncing Files: $n1 $n2 to $webid@${server}:${www}/${webdir}
-         rsync -avx ${files[$n1-$n2]} $webid@${server}:${www}/${webdir}
+         rsync -avxL ${files[$n1-$n2]} $webid@${server}:${www}/${webdir}
          @ n1 = $n2 + 1
          @ n2 = $n1 + 1000
          if( $n2 > $num ) @ n2 = $num
@@ -345,10 +345,10 @@ wait
          while ( $n2 <= $num )
              if( $year == 'CLIM' ) then
                echo Syncing Files: $n1 $n2 to $webid@${server}:${www}/${expid}/misc
-                 rsync -avx ${files[$n1-$n2]} $webid@${server}:${www}/${expid}/misc
+                 rsync -avxL ${files[$n1-$n2]} $webid@${server}:${www}/${expid}/misc
              else
                echo Syncing Files: $n1 $n2 to $webid@${server}:${www}/${expid}/misc/$year
-                 rsync -avx ${files[$n1-$n2]} $webid@${server}:${www}/${expid}/misc/$year
+                 rsync -avxL ${files[$n1-$n2]} $webid@${server}:${www}/${expid}/misc/$year
              endif
              @ n1 = $n2 + 1
              @ n2 = $n1 + 1000
