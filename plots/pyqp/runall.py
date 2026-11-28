@@ -65,6 +65,8 @@ def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), yea
         from .layout import plotdir
         log('--- radiation zonal pages')
         made = rad.run_all(Source(source), seasons, lambda s: plotdir(out, year, s), begdate, enddate, log=log)
+        from . import toa
+        made += toa.run_all(Source(source), seasons, lambda s: plotdir(out, year, s), begdate, enddate, log=log)
         total += len(made)
     if 'tseries' in families and year != 'CLIM':
         from . import tseries
