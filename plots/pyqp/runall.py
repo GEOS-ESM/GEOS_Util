@@ -4,7 +4,7 @@ import time
 
 from .obs import verification_dir
 
-FAMILIES = ('iau', 'obs', 'template', 'horiz', 'quad', 'tseries')
+FAMILIES = ('iau', 'obs', 'template', 'horiz', 'quad', 'gwd', 'tseries')
 
 
 def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), year='', cintdiff=True, families=FAMILIES, log=print):
@@ -42,6 +42,16 @@ def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), yea
         ok, err = quadplots.run(source, out, seasons, nproc, begdate, enddate, list(cmpexps), year, log=log)
         total += ok
         errors += err
+    if 'gwd' in families:
+        from . import gwd
+        from .gencmp import Source
+        from .layout import plotdir
+        log('--- gravity-wave drag pages')
+        try:
+            made = gwd.run_all(Source(source), seasons, lambda s: plotdir(out, year, s), begdate, enddate, log=log)
+            total += len(made)
+        except KeyError:
+            log('   no GWD collection: skipped')
     if 'tseries' in families and year != 'CLIM':
         from . import tseries
         from .gencmp import Source
