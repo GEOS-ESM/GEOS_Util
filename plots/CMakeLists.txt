@@ -22,6 +22,7 @@ endif ()
 
 set (plots_progs
    quickplot
+   quickplot.py
    landscape.script
    portrait.script
    moveplot

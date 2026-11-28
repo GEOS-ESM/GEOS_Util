@@ -29,6 +29,7 @@ def coast_segments():
     if _COAST is not None:
         return _COAST
     cands = [os.environ.get('PYQP_COASTLINE', ''),
+             os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'ne_110m_coastline.shp'),
              '/discover/nobackup/projects/jh_tutorials/JH_examples/JH_datafiles/Cartopy/2024/shapefiles/natural_earth/physical/ne_110m_coastline.shp',
              os.path.expanduser('~/.local/share/cartopy/shapefiles/natural_earth/physical/ne_110m_coastline.shp')]
     shp = next((c for c in cands if c and os.path.exists(c)), None)

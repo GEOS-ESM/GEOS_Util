@@ -1,0 +1,2 @@
+ne_110m_coastline: Natural Earth 1:110m physical vectors, coastline (public domain, naturalearthdata.com).
+Used by the python quickplot (pyqp/page.py) for the coast lines of the maps; PYQP_COASTLINE overrides it.
