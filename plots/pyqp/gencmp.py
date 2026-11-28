@@ -38,10 +38,10 @@ class Source:
         self.expdsc = self.hist.expdsc
         self._series = {}
 
-    def locate(self, export, gc):
+    def locate(self, export, gc, suffix=''):
         """(collection, alias, scale); when several collections hold the export, the first one that has monthly files"""
         first = None
-        for r in self.hist.find_all(export, gc):
+        for r in self.hist.find_all(export, gc, suffix):
             first = first or r
             try:
                 self.series(r[0])

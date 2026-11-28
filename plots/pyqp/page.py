@@ -92,7 +92,9 @@ class Page:
         self.axes[key] = ax
         ax.set_xlim(0, 360)
         ax.set_ylim(-90, 90)
-        if len(levs) < 2:                      # one contour value: two colours (matplotlib needs two levels or more)
+        if len(levs) > 1 and not all(b > a for a, b in zip(levs, levs[1:])):
+            pass                               # a constant field has no contour levels: only the frame and the coast lines
+        elif len(levs) < 2:                      # one contour value: two colours (matplotlib needs two levels or more)
             ax.contourf(lon, lat, np.ma.masked_invalid(data), levels=[-1e30] + list(levs) + [1e30], colors=list(rgb_cols)[:len(levs) + 1])
         elif hatches and any(hatches):
             ax.contourf(lon, lat, np.ma.masked_invalid(data), levels=levs, colors=rgb_cols, extend='both', hatches=hatches)

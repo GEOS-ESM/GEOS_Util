@@ -250,7 +250,8 @@ def write_viewer(root, expid, expdsc=''):
     make_check_icon(os.path.join(root, 'check.jpg'))
     from .listview import write_list_pages
     from .matrixview import write_matrix_pages
-    mlive = write_matrix_pages(root, expid, man)
+    from .cellview import write_cell_pages
+    mlive = write_matrix_pages(root, expid, man) | write_cell_pages(root, expid, man)
     live = write_list_pages(root, expid, man, mlive) | mlive
     with open(os.path.join(root, 'index.html'), 'w') as f:
         f.write(index_html(expid, expdsc, man, live))

@@ -159,8 +159,10 @@ class HistoryRC:
         self._fields = out
         return out
 
-    def find_all(self, export, gc):
-        """(collection, alias, scale) of every collection that holds EXPORT:GC (';'-joined rows are split)"""
+    def find_all(self, export, gc, suffix=''):
+        """(collection, alias, scale) of every collection that holds EXPORT:GC (';'-joined rows are split).
+        With a suffix (EXPORT:GC:SUFFIX of the GOCART-2G plots) the variable is the alias of the row that ends with the
+        suffix, else EXPORT+SUFFIX."""
         for coll, rows in self.fields().items():
             for r in rows:
                 exps, gcs = r[0].split(';'), r[1].split(';')
@@ -168,6 +170,10 @@ class HistoryRC:
                 for i, e in enumerate(exps):
                     g = gcs[i] if i < len(gcs) else gcs[0]
                     if e == export and g == gc:
+                        if suffix:
+                            names = [a for a in (r[2].split(';') if r[2] else []) if a.endswith(suffix)]
+                            yield coll, (names[0] if names else export + suffix), (r[3] or '1') if len(r) > 3 and r[3] not in ('',) and not (r[3] or '').startswith("'") else '1'
+                            continue
                         a = als[i] if i < len(als) and als[i] else e
                         yield coll, a, (r[3] or '1')
 

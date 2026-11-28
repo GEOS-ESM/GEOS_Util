@@ -27,7 +27,7 @@ GREY = (216 / 255., 216 / 255., 216 / 255.)
 
 class TDef:
     def __init__(self):
-        self.exports = []        # [(export, gc)]
+        self.exports = []        # [(export, gc, suffix)]
         self.name = None
         self.alias = None
         self.levels = [0]        # list, or 'misc'
@@ -42,6 +42,24 @@ class TDef:
 
     def __repr__(self):
         return 'TDef(%s %s lev=%s zlog=%s ptop=%s)' % (self.exports, self.alias or self.name, self.levels, self.zlog, self.ptop)
+
+
+def split_export(v):
+    """EXPORT:GC[:SUFFIX] where EXPORT may contain '::' (GOCART::CO:GOCART, MCHEMTRI%DU::DUIM:PHYSICS)"""
+    parts, cur, i = [], '', 0
+    while i < len(v):
+        if v[i] == ':' and v[i + 1:i + 2] == ':':
+            cur += '::'
+            i += 2
+        elif v[i] == ':':
+            parts.append(cur)
+            cur = ''
+            i += 1
+        else:
+            cur += v[i]
+            i += 1
+    parts.append(cur)
+    return tuple((parts + ['', ''])[:3]) if len(parts) >= 2 else None
 
 
 def load_registry(script=None):
@@ -67,7 +85,7 @@ def load_registry(script=None):
             if opt is None:
                 return
             if opt == '-EXPORT':
-                d.exports = [tuple(v.split(':')[:2]) for v in vals if '::' not in v and '%' not in v and v.count(':') >= 1]
+                d.exports = [e for e in (split_export(v) for v in vals) if e]
             elif opt == '-NAME':
                 d.name = vals[0]
             elif opt == '-ALIAS':
@@ -526,8 +544,8 @@ def zplot_page(tdef, name, gc, inputs, fn, season_name, outdir, rgb, expid, expd
 
 def inputs_for(exp, tdef):
     ins = []
-    for ex, gc in tdef.exports:
-        coll, alias, scale = exp.locate(ex, gc)
+    for ex, gc, suf in tdef.exports:
+        coll, alias, scale = exp.locate(ex, gc, suf)
         ins.append(Input(exp.series(coll), alias, scale))
     return ins
 

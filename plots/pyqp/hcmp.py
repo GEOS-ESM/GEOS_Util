@@ -148,6 +148,10 @@ def hcmp_page(exp, cmp_, kind, export, level_token, season_name, outdir, rgb, rc
     from .page import PANEL, coast_segments
 
     def draw(key, F, Fl, lon_, lat_, levs, cols, lines=None):
+        if len(levs) > 1 and not all(b > a for a, b in zip(levs, levs[1:])):
+            F = np.full_like(F, np.nan)              # a constant field has no contour levels
+            levs = [0.0, 1.0]
+            cols = cols[:3] if len(cols) >= 3 else cols + cols
         ax = pg.map_panel(key, lon_, lat_, F, levs, cols)
         if lines:
             cs = ax.contour(lon_, lat_, np.ma.masked_invalid(Fl), levels=lines, colors='k', linewidths=0.8)
@@ -206,6 +210,8 @@ def hcmp_page(exp, cmp_, kind, export, level_token, season_name, outdir, rgb, rc
         draw('top', qm_p, qm_p, LON, LAT, vlevs, vcols)
         draw('mid', qo_g, qo_g, grid.LON0625, grid.LAT05, vlevs, vcols)
     else:
+        if cvals in (None, 'NULL') or ccols in (None, 'NULL'):
+            return None                      # the script has no contour values for this field and level
         levs = floats(cvals)
         cidx = ints(ccols)
         cidx = (cidx + [cidx[-1]] * (len(levs) + 1))[:len(levs) + 1]
