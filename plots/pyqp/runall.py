@@ -4,7 +4,7 @@ import time
 
 from .obs import verification_dir
 
-FAMILIES = ('iau', 'obs', 'template', 'horiz')
+FAMILIES = ('iau', 'obs', 'template', 'horiz', 'tseries')
 
 
 def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), year='', cintdiff=True, families=FAMILIES, log=print):
@@ -36,5 +36,11 @@ def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), yea
         ok, err = hcmpplots.run(source, out, seasons, nproc, begdate, enddate, list(cmpexps), year, cintdiff, log=log)
         total += ok
         errors += err
+    if 'tseries' in families and year != 'CLIM':
+        from . import tseries
+        from .gencmp import Source
+        log('--- time series')
+        made = tseries.run(Source(source), out if not year else os.path.join(out, year), log=log)
+        total += len(made)
     log('=== %d plots in %.0f s, %d messages' % (total, time.time() - t0, len(errors)))
     return total, errors

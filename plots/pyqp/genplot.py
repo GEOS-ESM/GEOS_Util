@@ -297,6 +297,8 @@ def compare_page(pdef, exp_in, exp, cmp_, season_name, outdir, rgb, begdate=None
     qo = apply_mask(grid.to_plot_grid(qo, lon_c, lat_c), pdef) * fact
     if pdef.math == 'LOG':
         qm, qo = (np.log10(np.where(a > 0, a, np.nan)) for a in (qm, qo))
+    if not np.isfinite(qm).any():
+        raise ValueError('no valid values to plot (%s)' % ('no positive values for the log plot' if pdef.math == 'LOG' else 'all undefined'))
 
     mn, mx = grid.minmax(qm)
     qmax = max(abs(mn), abs(mx))

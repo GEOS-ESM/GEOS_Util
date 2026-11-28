@@ -183,6 +183,11 @@ if 'surf' in _SPEC:
         else:
             _sec.append((lab, _HAND.get(lab, '')))
     LIST_PAGES['surf']['sections'] = _sec
+LIST_PAGES['tseries'] = dict(title='Time Series', sels=[], yearlevel=True, sections=[
+    ('Surface Pressure', 'PS_TIME_SERIES'), ('Kinetic Energy', 'KE_TIME_SERIES'), ('TOA Radiation (Total)', 'RAD_TIME_SERIES'),
+    ('TOA Radiation (Clim)', 'RAD_TIME_SERIES_CLIM'), ('Aerosols', 'AEROSOL_TIME_SERIES'),
+    ('Precip & Evap (Comparison)', 'PME_TIME_SERIES.GPCP'), ('Total Precipitable Water (Comparison)', 'TPW_TIME_SERIES.ssmi'),
+    ('TOA Radiation (Total) (Comparison)', 'RAD_TIME_SERIES.CERES_EBAF'), ('TOA Radiation (Clim) (Comparison)', 'RAD_TIME_SERIES_CLIM.CERES_EBAF')])
 LIST_PAGES = {k: v for k, v in LIST_PAGES.items() if v}
 LIST_PAGES['moist']['links'] = [('Horizontal Matrix', 'moist_matrix'), ('Horizontal Tendencies Matrix (by source)', 'moist_tend_matrix'),
                                 ('Horizontal Tendencies Matrix (by species)', 'moist_tend_species_matrix'),
