@@ -4,7 +4,7 @@ import time
 
 from .obs import verification_dir
 
-FAMILIES = ('iau', 'obs', 'template', 'horiz', 'quad', 'gwd', 'tseries')
+FAMILIES = ('iau', 'obs', 'template', 'horiz', 'quad', 'gwd', 'precip', 'tseries')
 
 
 def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), year='', cintdiff=True, families=FAMILIES, log=print):
@@ -52,6 +52,13 @@ def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), yea
             total += len(made)
         except KeyError:
             log('   no GWD collection: skipped')
+    if 'precip' in families:
+        from . import precip
+        from .gencmp import Source
+        from .layout import plotdir
+        log('--- precipitation pages')
+        made = precip.run_all(Source(source), seasons, lambda s: plotdir(out, year, s), begdate, enddate, log=log)
+        total += len(made)
     if 'tseries' in families and year != 'CLIM':
         from . import tseries
         from .gencmp import Source

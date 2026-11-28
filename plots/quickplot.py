@@ -72,7 +72,7 @@ def main(argv=None):
     al.add_argument('-enddate', type=int)
     al.add_argument('-cmpexp', nargs='*', default=[])
     al.add_argument('-cintdiff', default='ON')
-    al.add_argument('-family', nargs='+', default=["iau", "obs", "template", "horiz", "quad", "gwd", "tseries"])
+    al.add_argument('-family', nargs='+', default=["iau", "obs", "template", "horiz", "quad", "gwd", "precip", "tseries"])
     hc = sub.add_parser('horiz')
     hc.add_argument('-source', required=True)
     hc.add_argument('-season', nargs='+', required=True)
