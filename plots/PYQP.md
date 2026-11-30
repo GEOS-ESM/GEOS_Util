@@ -28,6 +28,15 @@ Python needs numpy, netCDF4, h5py, matplotlib, PIL and cartopy (`post/find_pytho
 | template (mean maps and zonal means of every field) | `template.py`, `tplplots.py` | `hdiag_<EXPORT>.<GC>_<LEV|z|zlog10>.<SEASON>` | the `run template` lines of landscape.script |
 | prognostic horizontal | `hcmp.py`, `hcmpplots.py` | `horiz_<TAG>_<pname>_<LEV>.<SEASON>` | hcmp2 + hplt (configuration read from hplt by `gsrun.py`) |
 | prognostic zonal | `zcmp.py` | `horiz_<TAG>_<pname>_z<PTOP>`, `_zlog<PTOP>` | progz + zplt |
+| variances / covariances | `quad.py`, `quadplots.py` | `horiz_<TAG>_<Var_X\|Cov_X_Y><p\|s>_<LEV>`, `zonal_<TAG>_<Var_X\|Cov_X_Y>_<100\|1\|vint>` | quad/hquad, zquad |
+| gravity-wave drag | `gwd.py` | `gwdudtz_1/2`, `gwdvdtz_1`, `gwdtdtz_1`, `gwds1-3` | gwd/ |
+| precipitation | `precip.py` | `precip2`, `precipz_<OBS>` | precip/ |
+| radiation zonal, ozone | `rad.py` | `radz`, `radz2`, `ozone` | rad/ |
+| TOA zonal | `toa.py` | `toa_radz[_cc5]_<OBS>` | olr/olr_z |
+| zonal-mean line plots | `lcmp.py` | `line_<EXPORT>_z`, `line_<EXPORT>_lats` (ecops, ecinterim, gdas1, MERRA2) | lcmp/ |
+| QBO | `qbo.py` | `QBO_<TAG>` (year level) | zcmp1/qbo |
+| residual circulation | `res/process_and_plot_residual.py` (already Python) | `EP_Flux_*`, `WSTAR_*` | run by `runall` |
+| time series | `tseries.py` | `PS_TIME_SERIES`, `RAD_TIME_SERIES`, `RAD_TIME_SERIES_CLIM` (year level) | tseries/ |
 
 The configuration of the plots (titles, factors, levels, colours) is read from the GrADS side: `grads_util/plot.rc`,
 `<NAME>/plot.rc`, `rgbset.gs`, `modform.gs`, `formulas/*.gs` and the configuration blocks of hplt/zplt, so the

@@ -120,12 +120,28 @@ class GradsData:
         self.xdef = self.ydef = None
         self.vars = []
         self.tdef = None
+        self.zlevs = None
+        self.zrev = False
+        self._zn = 0
         invars = False
         for line in open(path):
             w = line.split()
             if not w:
                 continue
             k = w[0].lower()
+            if self._zn:                       # the levels of a zdef continue on the next lines
+                got = []
+                for x in w:
+                    try:
+                        got.append(float(x))
+                    except ValueError:
+                        break
+                else:
+                    self.zlevs = np.array(list(self.zlevs) + got[:self._zn - len(self.zlevs)])
+                    if len(self.zlevs) >= self._zn:
+                        self._zn = 0
+                    continue
+                self._zn = 0
             if invars:
                 if k == 'endvars':
                     invars = False
@@ -149,6 +165,15 @@ class GradsData:
                         self.template = True
                     elif o == 'sequential':
                         self.sequential = True
+                    elif o == 'zrev':
+                        self.zrev = True
+            elif k == 'zdef':
+                n = int(w[1])
+                if w[2].lower() == 'levels':
+                    self.zlevs = np.array([float(x) for x in w[3:3 + n]])
+                    self._zn = n if len(self.zlevs) < n else 0
+                elif w[2].lower() == 'linear':
+                    self.zlevs = float(w[3]) + float(w[4]) * np.arange(n)
             elif k == 'undef':
                 self.undef = float(w[1])
             elif k == 'fileheader':
@@ -215,12 +240,16 @@ class GradsData:
 
     def read(self, name, fname, tindex, level=0):
         off = 0
+        nzv = 1
         for v, nz in self.vars:
             if v.lower() == name.lower():
+                nzv = nz
                 break
             off += nz
         else:
             raise KeyError('%s is not in %s' % (name, self.path))
+        if self.zrev and nzv > 1:
+            level = nzv - 1 - level
         pos = (self.fileheader + tindex * self.timestep_bytes() + self.theader + (off + level) * self.field_bytes()
                + self.xyheader + (4 if self.sequential else 0))
         a = np.fromfile(fname, dtype='>f4' if self.big else '<f4', count=self.nx * self.ny, offset=pos)
@@ -258,8 +287,18 @@ class ObsSeries:
 
     def read(self, key, name, level):
         f, i = self.where[key]
-        a = self.gd.read(name, f, i, 0)
+        zl = 0
+        nz = dict((v.lower(), n) for v, n in self.gd.vars).get(name.lower(), 1)
+        if nz > 1 and self.gd.zlevs is not None:
+            zl = int(np.argmin(np.abs(self.gd.zlevs - level)))
+            if abs(self.gd.zlevs[zl] - level) > 1e-3 * max(1.0, abs(level)):
+                raise ValueError('level %g not in %s' % (level, self.gd.path))
+        a = self.gd.read(name, f, i, zl)
         return a, self.gd.xdef.copy(), np.asarray(self.gd.ydef, dtype=np.float64)
+
+    def levels(self, name):
+        nz = dict((v.lower(), n) for v, n in self.gd.vars).get(name.lower(), 1)
+        return np.asarray(self.gd.zlevs, dtype=np.float64) if nz > 1 and self.gd.zlevs is not None else np.array([0.0])
 
 
 def open_series(path, ftype):

@@ -88,6 +88,16 @@ class Season:
         return '%d' % c if abs(c - round(c)) < 1e-9 else '%.1f' % (int(c * 10) / 10.0)
 
 
+def find_var(ds, name):
+    """the variable of a netCDF file; GrADS names are not case sensitive"""
+    if name in ds.variables:
+        return ds[name]
+    for k in ds.variables:
+        if k.lower() == name.lower():
+            return ds[k]
+    raise KeyError('%s not found in %s' % (name, getattr(ds, 'filepath', lambda: '')()))
+
+
 def level_index(lev, value):
     i = int(np.argmin(np.abs(np.asarray(lev) - value)))
     return i
@@ -98,7 +108,7 @@ def read_level(path, name, level, cache=None):
     ds = netCDF4.Dataset(path)
     ds.set_auto_maskandscale(False)
     try:
-        v = ds[name]
+        v = find_var(ds, name)
         if v.ndim == 4:
             lev = ds['lev'][:]
             k = level_index(lev, level)

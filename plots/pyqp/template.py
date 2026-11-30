@@ -218,7 +218,8 @@ def read_cube(path, name):
     ds = netCDF4.Dataset(path)
     ds.set_auto_maskandscale(False)
     try:
-        v = ds[name]
+        from .series import find_var
+        v = find_var(ds, name)
         a = np.asarray(v[0], dtype=np.float32)
         if a.ndim == 2:
             a = a[None]
