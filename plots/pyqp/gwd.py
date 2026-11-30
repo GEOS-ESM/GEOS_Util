@@ -169,7 +169,7 @@ def tend_page(g, which, mode, season_name, outdir, rgb):
         ok = t is not None and np.isfinite(t[0]).any()
         if not ok:
             msg = 'Not Exported'
-            if which in ("u", "v") and comp == "ray" and np.isfinite(_tend(g, season, which, "oro")[0]).any():
+            if which in ("u", "v") and comp == "ray" and (lambda o: o is not None and np.isfinite(o[0]).any())(_tend(g, season, which, "oro")):
                 msg = 'Entire Grid Undefined'
             pg.text(2.1 if pos == 'bl' else 8.25, 1.76 if msg == 'Not Exported' else 1.62, msg, size=10.5, ha='center')
             if pos in ('tl', 'tr'):
