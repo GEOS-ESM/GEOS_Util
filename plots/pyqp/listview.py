@@ -20,7 +20,7 @@ def _entries(spec):
 
 
 def _fill(pattern, sel):
-    return pattern.format(**{'v': sel.get('v', ''), 'p': sel.get('p', ''), 't': sel.get('t', '')})
+    return pattern.format(**{'v': sel.get('v', ''), 'p': sel.get('p', ''), 't': sel.get('t', ''), 'expid': sel.get('expid', '')})
 
 
 def options(spec, sel_name, files):
@@ -39,22 +39,29 @@ def has_content(spec, files_by_season):
     if spec.get('special'):
         return False
     if not spec.get('sels', ['v']):
-        return any(e[1] in fl or (len(e) > 2 and e[2] in fl) for fl in files_by_season.values() for e in _entries(spec))
+        return any(e[1] in fl or 'Y:' + e[1] in fl or (len(e) > 2 and (e[2] in fl or 'Y:' + e[2] in fl)) for fl in files_by_season.values() for e in _entries(spec))
     return any(options(spec, sel, files) for files in files_by_season.values() for sel in spec['sels'])
 
 
 def render(expid, name, spec, year, season, sel, nav, files):
     """one view of a list page: sel = {'v': value, ...}"""
-    def mk(pattern, text, zpattern=None):
-        zl = '<font color=#808080> <u> (z) </u> </font>'
+    def link(f):
+        if f in files:
+            return '../%s/%s/%s.%s.gif' % (year, season, f, season)
+        if 'Y:' + f in files:
+            return '../%s/%s.gif' % (year, f)
+        return None
+
+    def mk(pattern, text, zpattern=None, zlabel='(z)'):
+        zl = '<font color=#808080> <u> %s </u> </font>' % zlabel
         if zpattern:
             zf = _fill(zpattern, sel)
-            if zf in files:
-                zl = '<a href=../%s/%s/%s.%s.gif target=\'\'> <font color=darkred> (z) </font> </a>' % (year, season, zf, season)
+            if link(zf):
+                zl = '<a href=%s target=\'\'> <font color=darkred> %s </font> </a>' % (link(zf), zlabel)
         f = _fill(pattern, sel)
         label = _fill(text, sel)
-        if f in files:
-            return '     <li> %s          <a href=../%s/%s/%s.%s.gif target=\'\'> <font color=blue>     %s      </font> </a> </li>\n' % (zl, year, season, f, season, label)
+        if link(f):
+            return '     <li> %s          <a href=%s target=\'\'> <font color=blue>     %s      </font> </a> </li>\n' % (zl, link(f), label)
         return '     <li> %s          <font color=#808080> <u> %s </u> </font>      </li>\n' % (zl, label)
 
     body = ''
@@ -83,7 +90,7 @@ def render(expid, name, spec, year, season, sel, nav, files):
             elif isinstance(e, str):
                 body += '</ul>\n<li> <font color=black> <B> %s </B> </li>\n<ul>\n' % e
             else:
-                body += mk(e[1], e[0], e[2] if len(e) > 2 else None)
+                body += mk(e[1], e[0], e[2] if len(e) > 2 else None, e[3] if len(e) > 3 else '(z)')
         body += '</ul>\n'
         if spec.get('links'):
             body += '<ul>\n'
@@ -161,6 +168,11 @@ def write_list_pages(root, expid, man, extra_live=()):
     """writes pages/<name>.<year>.<SEASON>.<sel>[.<sel>].html; returns the names of the pages that have plots"""
     pdir = os.path.join(root, 'pages')
     files = {y: {s: set(f[:-len('.%s.gif' % s)] for f in fl if f.endswith('.%s.gif' % s)) for s, fl in ss.items()} for y, ss in man.items()}
+    for y in files:                                        # plots of the whole year (time series, QBO)
+        ydir = os.path.join(root, y)
+        yf = {'Y:' + f[:-4] for f in os.listdir(ydir) if f.endswith('.gif') and os.path.isfile(os.path.join(ydir, f))} if os.path.isdir(ydir) else set()
+        for s in files[y]:
+            files[y][s] |= yf
     live = set()
     for name, spec in LIST_PAGES.items():
         if has_content(spec, {(y, s): fl for y, ss in files.items() for s, fl in ss.items()}):
@@ -191,6 +203,7 @@ def write_list_pages(root, expid, man, extra_live=()):
                 combos = itertools.product(*[nav['opts'][y][s][sn] for sn in sels])
                 for combo in combos:
                     sel = dict(zip(sels, combo))
+                    sel['expid'] = expid
                     html = render(expid, name, spec, y, s, sel, nav, fl)
                     fname = '%s.%s.%s%s.html' % (name, y, s, ('.' + '.'.join(combo)) if combo else '')
                     with open(os.path.join(pdir, fname), 'w') as f:

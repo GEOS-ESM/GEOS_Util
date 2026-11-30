@@ -188,6 +188,28 @@ LIST_PAGES['tseries'] = dict(title='Time Series', sels=[], yearlevel=True, secti
     ('TOA Radiation (Clim)', 'RAD_TIME_SERIES_CLIM'), ('Aerosols', 'AEROSOL_TIME_SERIES'),
     ('Precip & Evap (Comparison)', 'PME_TIME_SERIES.GPCP'), ('Total Precipitable Water (Comparison)', 'TPW_TIME_SERIES.ssmi'),
     ('TOA Radiation (Total) (Comparison)', 'RAD_TIME_SERIES.CERES_EBAF'), ('TOA Radiation (Clim) (Comparison)', 'RAD_TIME_SERIES_CLIM.CERES_EBAF')])
+LIST_PAGES['zonal'] = dict(title='Zonal Mean Prognostics', sels=[], sections=[
+    'Zonal Mean Vertical Cross-Sections',
+    ('Zonal U-Wind (1000-0.02 mb)', 'zonal_MERRA-2_uwnd'), ('Meridional V-Wind (1000-0.02 mb)', 'zonal_MERRA-2_vwnd'),
+    ('Temperature (1000-0.02 mb)', 'zonal_MERRA-2_tmpu'), ('Relative Humidity (1000-5 mb)', 'zonal_MERRA-2_rh'),
+    ('Meridional Streamfunction', ''), ('Residual Circulation', ''), None,
+    ('Quasi-Biennial Oscillation', 'QBO_MERRA-2'), ('Antarctic Vortex Breakup', ''),
+    ('Meridional Streamfunction & Residual Circulation', ''), ('Stratospheric & Mesospheric Water Vapor', 'zonal.log_qv'),
+    'Stratospheric Transport Diagnostics',
+    ('WSTAR Turn Around Lats (TALATS)', 'WSTAR_Turn_Around_Lats', 'WSTAR_B_Turn_Around_Lats', '(*)'),
+    ('WSTAR_using_Averaged_TALATS', 'WSTAR_using_Averaged_TALATS', 'WSTAR_B_using_Averaged_TALATS', '(*)'),
+    ('WSTAR_using_Individual_TALATS', 'WSTAR_using_Individual_TALATS', 'WSTAR_B_using_Individual_TALATS', '(*)'),
+    ('WSTAR_using_Level-Dependent_TALATS', 'WSTAR_using_Level-Dependent_TALATS', 'WSTAR_B_using_Level-Dependent_TALATS', '(*)'), None,
+    ('WSTAR Profile using Averaged TALATS (vs CMPID)', ''), ('WSTAR Profile using Individual TALATS (vs CMPID)', ''),
+    ('WSTAR Profile using Level-Dependent TALATS (vs CMPID)', ''), None,
+    ('Eliassen-Palm Flux Divergence: {expid}', 'EP_Flux_{expid}'), ('Eliassen-Palm Flux Divergence: MERRA-2', 'EP_Flux_MERRA-2'),
+    'Zonal Mean Vertical Profiles',
+    ('Zonal Mean U-Wind', 'line_U_z'), ('Zonal Mean V-Wind', 'line_V_z'), ('Zonal Mean Temperature', 'line_T_z'),
+    ('Zonal Mean Specific Humidity', 'line_Q_z'), ('Zonal Mean Relative Humidity', 'line_RH2_z'),
+    'Zonal Mean Latitudinal Profiles',
+    ('U-Wind (200-mb & 850-mb)', 'line_U_lats'), ('V-Wind (200-mb & 850-mb)', 'line_V_lats'), ('Temperature (100-mb & 850-mb)', 'line_T_lats'),
+    ('Specific Humidity (500-mb & 925-mb)', 'line_Q_lats'), ('Relative Humidity (500-mb & 925-mb)', 'line_RH2_lats'),
+    ('Heights (300-mb & 850-mb)', 'line_ZLE_lats'), ('Sea-Level Pressure', 'line_SLP_lats')])
 LIST_PAGES = {k: v for k, v in LIST_PAGES.items() if v}
 LIST_PAGES['moist']['links'] = [('Horizontal Matrix', 'moist_matrix'), ('Horizontal Tendencies Matrix (by source)', 'moist_tend_matrix'),
                                 ('Horizontal Tendencies Matrix (by species)', 'moist_tend_species_matrix'),
