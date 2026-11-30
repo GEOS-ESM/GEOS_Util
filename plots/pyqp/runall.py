@@ -4,7 +4,53 @@ import time
 
 from .obs import verification_dir
 
-FAMILIES = ('iau', 'obs', 'template', 'horiz', 'quad', 'gwd', 'precip', 'rad', 'lcmp', 'res', 'qbo', 'tseries')
+FAMILIES = ('iau', 'obs', 'template', 'horiz', 'quad', 'gwd', 'precip', 'rad', 'lcmp', 'res', 'diurnal', 'qbo', 'tseries')
+
+
+def _window(exp, begdate, enddate):
+    """the first and last month of the experiment when the window is not given"""
+    if begdate and enddate:
+        return begdate, enddate
+    for coll in ('geosgcm_prog', 'geosgcm_surf', 'geosgcm_moist'):
+        try:
+            ser = exp.series(coll)
+            return begdate or ser.first, enddate or ser.last
+        except Exception:
+            continue
+    return begdate, enddate
+
+
+def _script_family(source, out, seasons, begdate, enddate, cmpexps, year, sub, script, label, with_expid, log):
+    """families that are Python scripts of their own (residual circulation, diurnal): run per season, count the new gifs"""
+    import subprocess
+    import sys
+    from .gencmp import Source
+    from .gradsfiles import geosutil_plots
+    from .layout import plotdir
+    path = os.path.join(geosutil_plots(), sub, script)
+    if not os.path.exists(path):
+        return 0
+    log('--- ' + label)
+    exp = Source(source)
+    begdate, enddate = _window(exp, begdate, enddate)
+    if not begdate or not enddate:
+        log('   no monthly files: skipped')
+        return 0
+    n = 0
+    for s in seasons:
+        od = plotdir(out, year, s)
+        os.makedirs(od, exist_ok=True)
+        t0 = time.time()
+        cmd = [sys.executable, '-u', path, '-source', source, '-plotsdir', od, '-begdate', str(begdate), '-enddate', str(enddate), '-season', s]
+        if with_expid:
+            cmd += ['-expid', exp.expid]
+        if cmpexps:
+            cmd += ['-cmpexp'] + list(cmpexps)
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        n += len([f for f in os.listdir(od) if f.endswith('.%s.gif' % s) and os.path.getmtime(os.path.join(od, f)) >= t0 - 1])
+        if r.returncode:
+            log('   %s %s failed: %s' % (label, s, r.stdout[-300:].replace('\n', ' ')))
+    return n
 
 
 def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), year='', cintdiff=True, families=FAMILIES, log=print):
@@ -75,30 +121,10 @@ def run(source, out, seasons, nproc, begdate=None, enddate=None, cmpexps=(), yea
         log('--- zonal-mean line plots')
         made = lcmp.run_all(Source(source), seasons, lambda s: plotdir(out, year, s), begdate, enddate, log=log, nproc=min(nproc, 7))
         total += len(made)
-    if 'res' in families:
-        import subprocess
-        import sys
-        from .gencmp import Source
-        from .gradsfiles import geosutil_plots
-        from .layout import plotdir
-        script = os.path.join(geosutil_plots(), 'res', 'process_and_plot_residual.py')
-        log('--- residual circulation (EP flux, w*)')
-        exp = Source(source)
-        for s in seasons:
-            od = plotdir(out, year, s)
-            os.makedirs(od, exist_ok=True)
-            before = set(os.listdir(od))
-            cmd = [sys.executable, '-u', script, '-source', source, '-expid', exp.expid, '-plotsdir', od,
-                   '-begdate', str(begdate or ''), '-enddate', str(enddate or ''), '-season', s]
-            if cmpexps:
-                cmd += ['-cmpexp'] + list(cmpexps)
-            if not begdate or not enddate:
-                continue
-            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            made = set(os.listdir(od)) - before
-            total += len([m for m in made if m.endswith('.gif')])
-            if r.returncode:
-                log('   residual circulation %s failed: %s' % (s, r.stdout[-300:].replace('\n', ' ')))
+    for fam, sub, script, label in (('res', 'res', 'process_and_plot_residual.py', 'residual circulation (EP flux, w*)'),
+                                    ('diurnal', 'diurnal', 'plot_diurnal_imerg_amp_phs.py', 'diurnal precipitation')):
+        if fam in families:
+            total += _script_family(source, out, seasons, begdate, enddate, cmpexps, year, sub, script, label, fam == 'res', log)
     if 'qbo' in families and year != 'CLIM':
         from . import qbo
         from .gencmp import Source
