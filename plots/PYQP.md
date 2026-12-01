@@ -1,5 +1,7 @@
 # pyqp: the Python quickplot
 
+(Developers: read `plots/HANDOFF.md` first: design, status, what is missing, how to test.)
+
 A Python replacement for the GrADS quickplot of GEOS_Util (`plots/quickplot`, `landscape.script`, `portrait.script`).
 It keeps the pages (layout, texts, statistics, colours) and the file names of the plots, so the web pages and
 `moveplot` keep working.  Every plot is written as a palette PNG with a relative `.gif` link next to it.
