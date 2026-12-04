@@ -155,7 +155,7 @@ endif
 # Quadratics
 # ----------
                     set CMPEXPS = `echo $CMPEXP`
-if( $LIST == TRUE ) set CMPEXPS = `echo $CMPEXPS $VERIFICATION/MERRA_MEANS:A $VERIFICATION/MERRA2_MEANS:A`
+if( $LIST == TRUE ) set CMPEXPS = `echo $CMPEXPS /discover/nobackup/projects/gmao/merra2/data/products/opendap/MERRA2_MEANS:A`
 
 foreach exp ($CMPEXPS)
 if( $exp != NULL ) then

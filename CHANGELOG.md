@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `remap_restarts` now removes its scratch directories (`InData/`, `OutData/`, `upper_data/`, `ana_data/`) after a successful remap
 - Subprocess failures in `remap_restarts` now raise an error instead of being ignored
 - `remap_params.yaml` is now written without line wrapping
+- Removed outdated/unused sources for plotting (MERRA, MERRAscout, ERA40, etc.) and updated MERRA-2 location.
 
 ### Fixed
 - Fixed stats_v2/stats.py to handle infinite values (like D2m over Antarctica)

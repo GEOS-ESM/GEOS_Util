@@ -353,9 +353,9 @@ source $plots_dir/$plot.$datetime.$type/.quickplotrc
 
 # Set Default OPS Comparison Experiments
 # --------------------------------------
-# set cmpops = "$VERIFICATION/MERRA2_MEANS:A "
+# set cmpops = "/discover/nobackup/projects/gmao/merra2/data/products/opendap:A "
 # set cmpops = "$VERIFICATION/ERA5_Monthly:V "
-  set cmpops = "$VERIFICATION/MERRA2_MEANS:A $VERIFICATION/ERA5_Monthly:V "
+  set cmpops = "/discover/nobackup/projects/gmao/merra2/data/products/opendap:A $VERIFICATION/ERA5_Monthly:V "
 # set cmpops = " "
 
   set cmpops = `echo $cmpops`

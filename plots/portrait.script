@@ -409,7 +409,6 @@ if( $MAKE_LIST == TRUE | "$CMPEXP" != "NULL" ) then
 
 # Moist Processes Diagnostics
 # ---------------------------
-      if( $plot == $plotname.$n ) $grads $batch -p -c "run gencmpz -EXPID $expid -EXPORT FCLD:MOIST      -SEASON $seasons -OUTPUT $output -DEBUG $debug -PTOP 10" ; set plots = `echo $plots $plotname.$n` ; @ n = $n + 1
       if( $plot == $plotname.$n ) $grads $batch -p -c "run gencmpz -EXPID $expid -EXPORT DUDT:MOIST      -SEASON $seasons -OUTPUT $output -DEBUG $debug -PTOP 10" ; set plots = `echo $plots $plotname.$n` ; @ n = $n + 1
       if( $plot == $plotname.$n ) $grads $batch -p -c "run gencmpz -EXPID $expid -EXPORT DVDT:MOIST      -SEASON $seasons -OUTPUT $output -DEBUG $debug -PTOP 10" ; set plots = `echo $plots $plotname.$n` ; @ n = $n + 1
       if( $plot == $plotname.$n ) $grads $batch -p -c "run gencmpz -EXPID $expid -EXPORT TIM:PHYSICS     -SEASON $seasons -OUTPUT $output -DEBUG $debug -PTOP 10" ; set plots = `echo $plots $plotname.$n` ; @ n = $n + 1
@@ -1268,7 +1267,7 @@ if( $MAKE_LIST == TRUE | "$CMPEXP" != "NULL" ) then
 
              if( "$numplots" == "0" ) then
                   if( $MAKE_LIST == TRUE ) then
-                     if( plot == $plotname.$n ) $grads $batch -p -c "run gencmp(z) -EXPID $expid -EXPORT ${EXPORT}:${GC} -OUTPUT ${output}/misc -DEBUG $debug -SEASON $seasons "
+                     if( $plot == $plotname.$n ) $grads $batch -p -c "run gencmp(z) -EXPID $expid -EXPORT ${EXPORT}:${GC} -OUTPUT ${output}/misc -DEBUG $debug -SEASON $seasons "
                   endif
                   if( $MAKE_LIST == FALSE ) then
                      if( $plot == $plotname.$n ) then
