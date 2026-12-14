@@ -1,0 +1,1821 @@
+#!/usr/bin/env python3
+'''
+Velocity Potential (CHI) & Streamfunction (PSI) Plotting Pipeline
+
+Processes monthly outputs to produce horizontal maps at listed pressure levels.
+Calculations are performed on native grids using spherical harmonics. 
+Datasets are then downscaled to a fixed low-res grid for plotting.
+
+Usage:
+    Typically invoked via a wrapper shell script (run_chi_psi). 
+    Arguments: -source, -expid, -plotsdir, -begdate, -enddate, -season, -cmpexp
+'''
+
+import argparse
+import gc
+import glob
+import os
+import pygrib
+import re
+import sys
+import traceback
+import numpy as np
+import xarray as xr
+from windspharm.xarray import VectorWind
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.colors as mcolors
+import cartopy.crs as ccrs
+
+# ==========================================================
+# CONFIGURATION & CONSTANTS
+# ==========================================================
+
+# Prefix for every log line printed by this script
+TAG = '[chi_psi] '
+
+TARGET_LEVELS = [
+    500, 400, 300, 250, 200, 150, 100, 70, 50, 30, 20, 10, 7, 5, 3, 1, 0.4]
+
+# Fixed low-res global grid (181x288 to match coarsest verification source)
+TARGET_LAT = np.linspace(-90, 90, 181)
+TARGET_LON = np.linspace(-180, 178.75, 288)
+
+# Any wind component beyond this (m/s) is not physically possible
+MAX_PHYSICAL_WIND = 500.0
+
+SEASON_MONTHS = {
+    'ANN': list(range(1, 13)), 'DJF': [12, 1, 2],
+    'MAM': [3, 4, 5], 'JJA': [6, 7, 8], 'SON': [9, 10, 11],
+    'JAN': [1], 'FEB': [2], 'MAR': [3], 'APR': [4], 'MAY': [5],
+    'JUN': [6], 'JUL': [7], 'AUG': [8], 'SEP': [9], 'OCT': [10],
+    'NOV': [11], 'DEC': [12]
+}
+
+DAYS_IN_MONTH = {
+    1: 31, 2: 28.25, 3: 31, 4: 30, 5: 31, 6: 30,
+    7: 31, 8: 31, 9: 30, 10: 31, 11: 30, 12: 31
+}
+
+MONTH_ABBR = {
+    1: 'JAN', 2: 'FEB', 3: 'MAR', 4: 'APR', 5: 'MAY', 6: 'JUN',
+    7: 'JUL', 8: 'AUG', 9: 'SEP', 10: 'OCT', 11: 'NOV', 12: 'DEC'
+}
+
+# Hard-coded non-standard verification datasets
+VERIF_ROOT = '/discover/nobackup/projects/gmao/share/gmao_ops/verification'
+VERIF_CONFIG = {
+    'ecops': {
+        'dir': os.path.join(VERIF_ROOT, 'ECMWF_OPS.NC4'),
+        'glob': 'ecmwf.ana.*.nc4',
+        'date_regex': r'ecmwf\.ana\.(\d{6})mm\.nc4',
+        'format': 'netcdf', 'u': 'u', 'v': 'v', 'is_yearly': False
+    },
+    'gdas1': {
+        'dir': os.path.join(VERIF_ROOT, 'NCEP_GDAS-1.NC4'),
+        'glob': 'ncep_gdas.*.nc4',
+        'date_regex': r'ncep_gdas\.(\d{6})mm\.nc4',
+        'format': 'netcdf', 'u': 'uwnd', 'v': 'vwnd', 'is_yearly': False
+    },
+    'ncep': {
+        'dir': os.path.join(VERIF_ROOT, 'NCEP-R2', 'pgb'),
+        'glob': 'pgb.anl.*.avrg.grib',
+        'date_regex': r'pgb\.anl\.(\d{6})\.avrg\.grib',
+        'format': 'grib', 'u': 'UWND', 'v': 'VWND', 'is_yearly': False,
+        'ctl': os.path.join(VERIF_ROOT, 'NCEP-R2',
+                            'pgb.anl.197901.avrg.grib.ctl')
+    },
+}
+
+# Observation datasets added only when their folder name is passed in -cmpexp.
+# Keyed by that folder name; 'id' is the dataset ID used in ds_config.
+CMPEXP_OBS_CONFIG = {
+    'MERRA2_MEANS': {
+        'id': 'MERRA-2',
+        'config': {
+            'dir': '/discover/nobackup/projects/gmao/merra2/data/products/MERRA2_all',
+            'glob': 'Y*/M*/MERRA2.instM_3d_asm_Np.*.nc4',
+            'date_regex': r'MERRA2\.instM_3d_asm_Np\.(\d{6})\.nc4',
+            'format': 'netcdf', 'u': 'U', 'v': 'V', 'is_yearly': False
+        }
+    },
+    'ERA5_Monthly': {
+        'id': 'ERA5',
+        'config': {
+            'dir': os.path.join(VERIF_ROOT, 'ERA5_Monthly'),
+            'glob': '*/era5_pl.monthly.*.nc4',
+            'date_regex': r'era5_pl\.monthly\.(\d{6})\.nc4',
+            'format': 'netcdf', 'u': 'u', 'v': 'v', 'is_yearly': False
+        }
+    },
+}
+
+# ==========================================================
+# PLOTTING CONSTANTS
+# ==========================================================
+
+# Full variable names for figure titles
+VAR_DESCRIPTIONS = {'CHI': 'Velocity Potential', 'PSI': 'Streamfunction'}
+
+# Cartopy map projection and gridlines
+PROJECTION = ccrs.PlateCarree(central_longitude=180)  # Pacific at center
+DATA_CRS = ccrs.PlateCarree()
+
+# Figure geometry
+FIGSIZE = (8.45, 11.5)
+PANEL_L, PANEL_W, PANEL_H = 0.20, 0.60, 0.235
+PANEL_Y = [0.670, 0.385, 0.100]
+CBAR_Y, CBAR_H = 0.060, 0.015
+CBAR_TICK_FONTSIZE = 8
+SUPTITLE_Y, SUPTITLE_FONTSIZE = 0.96, 14
+SIDEBAR_X = 0.015
+SIDEBAR_TOP_GAP = 0.020
+SIDEBAR_FONTSIZE = 9
+FOOTER_X, FOOTER_Y, FOOTER_FONTSIZE = 0.015, 0.020, 8
+CONTOUR_LEVEL_PAD = 1.05
+MAX_CONTOUR_LEVELS = 50
+VCBAR_GAP, VCBAR_W, VCBAR_SPAN_FRAC = 0.05, 0.02, 0.85
+
+# ==========================================================
+# STEP 1: CONFIGURATION & FILE DISCOVERY
+# ==========================================================
+
+def build_dataset_config(base_source, base_id, cmpexp_list):
+    '''
+    Returns ds_config: ds_id -> file-search config, ordered Base, then each
+    -cmpexp comparison in the order passed, then every VERIF_CONFIG dataset.
+
+    Comparisons: the ':' suffix and any trailing '/' are removed, and any path
+    containing NULL is skipped. A folder name that is a CMPEXP_OBS_CONFIG key
+    uses that entry's id and config; the path itself is ignored. Any other
+    folder name is an experiment comparison and becomes its own ID. An ID
+    already in use is skipped with an error; Base and VERIF_CONFIG IDs win.
+
+    Base and experiment comparisons: files are searched in <path>/geosgcm_prog
+    if it exists, else in the diag directory named by the DSET line of
+    <path>/inst3_3d_asm_Np.tabl. If neither exists, the geosgcm_prog config is
+    kept, so no files are found. For logging, 'tried' holds the .tabl path and
+    'tried_error' a DSET error if that .tabl exists.
+    '''
+    ds_config = {}
+    for i, item in enumerate([base_source] + cmpexp_list):
+        if i == 0:
+            ds_id, path = base_id, item
+        else:
+            # Comparison ID is its folder name, without ':' suffix or trailing '/'
+            path = item.split(':')[0].rstrip('/')
+            if 'NULL' in path:
+                continue
+            name = os.path.basename(path)
+            obs = CMPEXP_OBS_CONFIG.get(name)
+            ds_id = obs['id'] if obs else name
+            # First use of an ID wins; Base and VERIF_CONFIG IDs always win
+            if ds_id in ds_config or ds_id in VERIF_CONFIG:
+                print(f"{TAG}ERROR: Duplicate dataset ID '{ds_id}' ({path}) - skipping.")
+                continue
+            if obs:
+                ds_config[ds_id] = obs['config']
+                continue
+
+        # Experiment files are in <path>/geosgcm_prog if it exists, else in the
+        # diag directory named by the DSET line of <path>/inst3_3d_asm_Np.tabl
+        prog_dir = os.path.join(path, 'geosgcm_prog')
+        config = {
+            'dir': prog_dir, 'glob': '*.geosgcm_prog.monthly.*.nc*',
+            'date_regex': r'\.geosgcm_prog\.monthly\.(\d{6})\.nc',
+            'format': 'netcdf', 'u': 'U', 'v': 'V', 'is_yearly': False
+        }
+        if not os.path.isdir(prog_dir):
+            tabl = os.path.join(path, 'inst3_3d_asm_Np.tabl')
+            diag_dir = None
+            if os.path.isfile(tabl):
+                with open(tabl) as f:
+                    for line in f:
+                        parts = line.split()
+                        if len(parts) > 1 and parts[0].upper() == 'DSET':
+                            head, sep, _ = parts[1].partition('/diag/')
+                            if sep:
+                                diag_dir = head + '/diag'
+                            break
+            if diag_dir:
+                config.update({
+                    'dir': diag_dir,
+                    'glob': 'Y*/M*/*.inst3_3d_asm_Np.monthly.*.nc*',
+                    'date_regex': r'\.inst3_3d_asm_Np\.monthly\.(\d{6})\.nc'
+                })
+            else:
+                # No usable source: log the .tabl as also searched, and as having
+                # no usable DSET line if it exists
+                config['tried'] = tabl
+                if os.path.isfile(tabl):
+                    config['tried_error'] = f'No /diag path in DSET line of {tabl}.'
+        ds_config[ds_id] = config
+
+    ds_config.update(VERIF_CONFIG)
+    return ds_config
+
+def discover_datasets(args, ds_config, exp_all, obs_all, exp_labels):
+    '''
+    Step 1: finds each dataset's monthly files, without loading any data, and
+    sets Base's working window and the seasons for the run.
+
+    Base: exits if no monthly files are found; its window and seasons are set
+    by resolve_base_window. Comparisons (exp_all, then obs_all): any with no
+    monthly files is skipped.
+
+    Returns (ds_files, ds_months, exp_ids, obs_ids, skipped_ds, seasons):
+      ds_files   : ds_id -> {YYYYMM: path}, for Base and each found comparison
+      ds_months  : ds_id -> sorted months: Base's working window, or every
+                   month found for a comparison
+      exp_ids    : found experiment comparisons, in exp_all order
+      obs_ids    : found observation comparisons, in obs_all order
+      skipped_ds : ds_id -> reason, for each skipped comparison
+      seasons    : the requested seasons that Base's window supports
+    '''
+    ds_files, ds_months, skipped_ds = {}, {}, {}
+
+    print(f'{TAG}  Processing Base Experiment: {args.expid}')
+    files_dict = get_available_months(ds_config[args.expid])
+    if not files_dict:
+        print(f'{TAG}      ERROR: Base Experiment has no files. Exiting.')
+        sys.exit(1)
+    ds_files[args.expid] = files_dict
+    ds_months[args.expid], seasons = resolve_base_window(
+        sorted(files_dict), args.begdate, args.enddate, args.season)
+
+    for label, group in (('Experiment Comparisons', exp_all),
+                         ('Observation Comparisons', obs_all)):
+        print(f'{TAG}  {label}:')
+        for i, ds_id in enumerate(group, 1):
+            # Experiment comparisons also show their short label (e.g. ExpCmp1)
+            suffix = f' ({exp_labels[ds_id]})' if ds_id in exp_labels else ''
+            print(f'{TAG}    ({i} of {len(group)}) {ds_id}{suffix}')
+            files_dict = get_available_months(ds_config[ds_id])
+            if not files_dict:
+                print(f'{TAG}      Skipping.')
+                skipped_ds[ds_id] = 'No monthly files found'
+                continue
+            months = sorted(files_dict)
+            print(f'{TAG}      Record covers {format_record_span(months)}.')
+            ds_files[ds_id] = files_dict
+            ds_months[ds_id] = months
+
+    exp_ids = [e for e in exp_all if e in ds_files]
+    obs_ids = [o for o in obs_all if o in ds_files]
+    return ds_files, ds_months, exp_ids, obs_ids, skipped_ds, seasons
+
+def resolve_base_window(months, begdate, enddate, req_seasons):
+    '''
+    Returns (base_months, seasons): Base's working window and the requested
+    seasons it supports. months is every month in Base's record, sorted.
+
+    Window: if begdate and enddate are both set (not NULL), every month from
+    begdate to enddate, exiting if any is missing from the record; otherwise
+    the full record. Exits if the window is empty.
+
+    Seasons: a requested season is dropped if any of its calendar months is
+    absent from the window. Exits if no season remains.
+    '''
+    if begdate != 'NULL' and enddate != 'NULL':
+        req = generate_month_set(begdate, enddate)
+        base_months = sorted(req & set(months))
+        print(f'{TAG}      Record covers {format_record_span(months)}. '
+              f'Using Requested Window ({begdate} to {enddate}): '
+              f'{len(base_months)} of {len(req)} requested months found.')
+        missing = sorted(req - set(months))
+        if missing:
+            print(f'{TAG}      ERROR: Requested window is missing '
+                  f'{len(missing)} month(s): {", ".join(missing)}. Exiting.')
+            sys.exit(1)
+    else:
+        base_months = months
+        print(f'{TAG}      Record covers {format_record_span(months)}. '
+              'Using Full Record.')
+
+    if not base_months:
+        print(f'{TAG}      ERROR: Base has no data in the requested '
+              'window. Exiting.')
+        sys.exit(1)
+
+    # A season is kept only if each of its calendar months is in the window
+    seasons, dropped = [], []
+    for season in req_seasons:
+        missing = [MONTH_ABBR[m] for m in
+                   get_deficient_months(base_months, SEASON_MONTHS[season], 1)]
+        if missing:
+            dropped.append((season, missing))
+        else:
+            seasons.append(season)
+
+    print(f'{TAG}      Season Coverage:')
+    if not dropped:
+        print(f'{TAG}      All {len(seasons)} requested seasons supported: '
+              f'{", ".join(seasons)}')
+    else:
+        dropped_str = '; '.join(
+            f'{s} (missing {", ".join(m)})' for s, m in dropped)
+        supported_str = ', '.join(seasons) if seasons else 'none'
+        print(f'{TAG}      {len(seasons)} supported '
+              f'season{"s" if len(seasons) != 1 else ""}: {supported_str}; '
+              f'{len(dropped)} dropped: {dropped_str}')
+
+    if not seasons:
+        print(f'{TAG}      ERROR: Base cannot support any requested '
+              'season. Exiting.')
+        sys.exit(1)
+    if dropped:
+        print(f'{TAG}      WARNING: Proceeding with reduced season list for '
+              f'entire run: {", ".join(seasons)}.')
+
+    return base_months, seasons
+
+def get_available_months(config):
+    '''
+    Returns files_dict: YYYYMM -> path, for every existing file matching
+    config['glob'] under config['dir'] whose name matches config['date_regex'].
+    A yearly (is_yearly) file supplies all 12 months of its year. When two
+    files supply the same month, the most recently modified one is used.
+
+    Logs the search path (plus config['tried'] and config['tried_error'], if
+    set), and an error if no monthly files are found.
+    '''
+    search = os.path.join(config['dir'], config['glob'])
+    print(f'{TAG}      Searching: {search}')
+    if 'tried' in config:
+        print(f'{TAG}      Searching: {config["tried"]}')
+    if 'tried_error' in config:
+        print(f'{TAG}      ERROR: {config["tried_error"]}')
+
+    # Newest first, so the first file kept for each month is the newest
+    files = [f for f in glob.glob(search) if os.path.exists(f)]
+    files.sort(key=os.path.getmtime, reverse=True)
+
+    files_dict = {}
+    for f in files:
+        match = re.search(config['date_regex'], os.path.basename(f))
+        if not match:
+            continue
+        date = match.group(1)
+        yms = [f'{date}{m:02d}' for m in range(1, 13)] if config['is_yearly'] else [date]
+        for ym in yms:
+            if ym not in files_dict:
+                files_dict[ym] = f
+
+    if not files_dict:
+        print(f'{TAG}      ERROR: No monthly files found.')
+    return files_dict
+
+def generate_month_set(start_ym, end_ym):
+    '''Returns the set of YYYYMM strings from start_ym to end_ym, inclusive.'''
+    start_y, start_m = int(start_ym[:4]), int(start_ym[4:])
+    end_y, end_m = int(end_ym[:4]), int(end_ym[4:])
+    months = set()
+    y, m = start_y, start_m
+    while y < end_y or (y == end_y and m <= end_m):
+        months.add(f'{y:04d}{m:02d}')
+        m += 1
+        if m > 12:
+            m = 1
+            y += 1
+    return months
+
+def format_record_span(months):
+    '''
+    Returns the "Record covers" text for a sorted, non-empty list of YYYYMM
+    months: its month count and first/last months, plus the span (first to
+    last month, including both ends) and number missing if any are absent.
+    '''
+    first, last = months[0], months[-1]
+    span = ((int(last[:4]) - int(first[:4])) * 12
+            + int(last[4:6]) - int(first[4:6]) + 1)
+    missing = span - len(months)
+    if missing:
+        return (f'{len(months)} of {span} months in span ({first} to {last}), '
+                f'{missing} missing')
+    return f'{len(months)} months ({first} to {last})'
+
+def get_deficient_months(months, cal_months, min_count):
+    '''
+    Returns the calendar months in cal_months, in the order given, that occur
+    fewer than min_count times among the YYYYMM strings in months.
+    '''
+    counts = {m: 0 for m in cal_months}
+    for ym in months:
+        m = int(ym[4:6])
+        if m in counts:
+            counts[m] += 1
+    return [m for m in cal_months if counts[m] < min_count]
+
+# ==========================================================
+# STEP 2: WINDOW RESOLUTION
+# ==========================================================
+
+def build_window_plan(base_id, seasons, ds_months, exp_ids, obs_ids, exp_labels):
+    '''
+    Step 2: resolves the window each comparison uses vs Base, and every window
+    Step 3 must compute, without loading any data.
+
+    Each comparison (exp_ids, then obs_ids) gets a pairwise plan from
+    resolve_pairwise; one with no usable window is dropped. Each usable
+    observation then gets a closeness plan from resolve_closeness with every
+    usable experiment comparison.
+
+    Returns (exp_ids, obs_ids, pairwise_plan, closeness_plan, no_window_ds,
+             reasons):
+      exp_ids, obs_ids : comparisons with a usable window, in input order
+      pairwise_plan    : ds_id -> pairwise plan (see resolve_pairwise), for
+                         each usable comparison
+      closeness_plan   : (exp_id, obs_id) -> closeness plan (see
+                         resolve_closeness), for each usable pair
+      no_window_ds     : ds_id -> reason, for each dropped comparison
+      reasons          : ds_id -> {window (month tuple): set of tags}, each
+                         window Step 3 must compute and why. Tags:
+                         '__REQUESTED__' (Base's working window),
+                         '__OWN_CLIM__' (comparison's own climatology), or
+                         'Base' / another dataset's ID (window shared with it)
+    '''
+    base_months = ds_months[base_id]
+    # Calendar months needed by any requested season, in calendar order
+    cal_months = sorted({m for s in seasons for m in SEASON_MONTHS[s]})
+    reasons = {ds_id: {} for ds_id in ds_months}
+    reasons[base_id][tuple(base_months)] = {'__REQUESTED__'}
+    pairwise_plan, closeness_plan, no_window_ds = {}, {}, {}
+    no_window = ('No usable window vs Base (insufficient overlap, '
+                 'no valid climatology)')
+
+    for label, group in (('Experiment Comparisons', exp_ids),
+                         ('Observation Comparisons', obs_ids)):
+        print(f'{TAG}  {label}:')
+        for i, ds_id in enumerate(group, 1):
+            # Experiment comparisons also show their short label (e.g. ExpCmp1)
+            suffix = f' ({exp_labels[ds_id]})' if ds_id in exp_labels else ''
+            head = f'({i} of {len(group)}) {ds_id}{suffix}'
+            plan = resolve_pairwise(head, base_months, ds_months[ds_id],
+                                    cal_months)
+            if plan is None:
+                no_window_ds[ds_id] = no_window
+                continue
+            pairwise_plan[ds_id] = plan
+            # Actual window is needed by Base and the comparison; a Climatology
+            # footprint only by the comparison
+            window = plan['ds_cache_window']
+            if plan['label'] == 'Climatology':
+                reasons[ds_id].setdefault(window, set()).add('__OWN_CLIM__')
+            else:
+                reasons[base_id].setdefault(window, set()).add(ds_id)
+                reasons[ds_id].setdefault(window, set()).add('Base')
+
+            # Each usable observation is followed by its Closeness triples with
+            # every experiment comparison that has a usable window
+            if ds_id in exp_labels:
+                continue
+            for exp_id in exp_ids:
+                if exp_id in no_window_ds:
+                    continue
+                months = [base_months, ds_months[exp_id], ds_months[ds_id]]
+                closeness_plan[(exp_id, ds_id)], window = resolve_closeness(
+                    exp_labels[exp_id], ds_id, months, pairwise_plan[exp_id],
+                    plan, cal_months)
+                if window is None:
+                    continue
+                # Shared window is needed by all three, each for the other two
+                for ds, others in ((base_id, (exp_id, ds_id)),
+                                   (exp_id, ('Base', ds_id)),
+                                   (ds_id, ('Base', exp_id))):
+                    reasons[ds].setdefault(window, set()).update(others)
+
+    exp_ids = [e for e in exp_ids if e not in no_window_ds]
+    obs_ids = [o for o in obs_ids if o not in no_window_ds]
+    return (exp_ids, obs_ids, pairwise_plan, closeness_plan, no_window_ds,
+            reasons)
+
+def resolve_pairwise(head, base_months, months, cal_months):
+    '''
+    Returns one comparison's pairwise plan vs Base, or None if it has no usable
+    data, logging the result after head (e.g. '(1 of 2) exp1 (ExpCmp1)').
+
+    Full-Actual/Partial-Actual: both use resolve_window's shared window.
+    Climatology: Base uses base_months; the comparison uses its footprint, its
+    months (sorted) in any calendar month in cal_months. None unless the
+    footprint has at least 2 of each calendar month in cal_months.
+
+    Plan keys: 'label', 'base_cache_window', 'ds_cache_window' (month tuples).
+    '''
+    label, window = resolve_window([base_months, months], cal_months)
+
+    if label != 'Climatology':
+        if label == 'Partial-Actual':
+            print(f'{TAG}    {head} vs Base \u2192 Partial-Actual. Shared window '
+                  f'with Base: {window[0]}\u2013{window[-1]} '
+                  f'({len(window)} months).')
+        else:
+            print(f'{TAG}    {head} vs Base \u2192 Full-Actual.')
+        return {'label': label, 'base_cache_window': window,
+                'ds_cache_window': window}
+
+    footprint = tuple(ym for ym in months if int(ym[4:6]) in cal_months)
+    deficient = get_deficient_months(footprint, cal_months, 2)
+    if not deficient:
+        print(f'{TAG}    {head} vs Base \u2192 Climatology (own record).')
+        return {'label': label, 'base_cache_window': tuple(base_months),
+                'ds_cache_window': footprint}
+
+    print(f'{TAG}    {head} vs Base \u2192 No usable data.')
+    shared = sorted(set(base_months) & set(months))
+    if shared:
+        print(f'{TAG}        Overlap with Base: {len(shared)} of '
+              f'{len(base_months)} months ({shared[0]} to {shared[-1]}), '
+              'insufficient for the requested seasons.')
+    else:
+        print(f'{TAG}        Overlap with Base: none.')
+    print(f'{TAG}        No valid own climatology: needs >=2 years each of '
+          f'{", ".join(MONTH_ABBR[m] for m in deficient)}.')
+    return None
+
+def resolve_closeness(exp_label, obs_id, months, exp_plan, obs_plan,
+                      cal_months):
+    '''
+    Returns (plan, window) for one Base/experiment/observation triple: the
+    closeness plan, and its shared window (None for Climatology). Logs the
+    result. months is [Base, experiment, observation] months; exp_plan and
+    obs_plan are each one's usable pairwise plan vs Base.
+
+    Full-Actual/Partial-Actual: all three use resolve_window's shared window.
+    Climatology: each keeps its pairwise plan's window, and Base uses
+    obs_plan's Base window.
+
+    Plan keys: 'exp_label', 'obs_label', 'base_cache_window',
+    'exp_cache_window', 'obs_cache_window' (month tuples).
+    '''
+    label, window = resolve_window(months, cal_months)
+
+    if label != 'Climatology':
+        if label == 'Partial-Actual':
+            print(f'{TAG}      Closeness {exp_label} vs {obs_id} \u2192 Partial-Actual. '
+                  f'Mutual shared window with Base: {window[0]}\u2013{window[-1]} '
+                  f'({len(window)} months).')
+        else:
+            print(f'{TAG}      Closeness {exp_label} vs {obs_id} \u2192 Full-Actual.')
+        return {'exp_label': label, 'obs_label': label,
+                'base_cache_window': window, 'exp_cache_window': window,
+                'obs_cache_window': window}, window
+
+    print(f'{TAG}      Closeness {exp_label} vs {obs_id}: No sufficient 3-way '
+          f'overlap \u2192 {exp_label} ({exp_plan["label"]}), '
+          f'{obs_id} ({obs_plan["label"]}).')
+    return {'exp_label': exp_plan['label'], 'obs_label': obs_plan['label'],
+            'base_cache_window': obs_plan['base_cache_window'],
+            'exp_cache_window': exp_plan['ds_cache_window'],
+            'obs_cache_window': obs_plan['ds_cache_window']}, None
+
+def resolve_window(months_list, cal_months):
+    '''
+    Returns (label, window) for datasets sharing one averaging window with
+    Base. months_list holds each dataset's months, Base first; window is a
+    sorted month tuple, or None for Climatology.
+
+    Full-Actual   : every other dataset has all of Base's months; window is
+                    Base's months, with no coverage check.
+    Partial-Actual: otherwise, if the months shared by all have at least 2 of
+                    each calendar month in cal_months; window is those months.
+    Climatology   : neither holds; no shared window.
+    '''
+    base = set(months_list[0])
+    shared = base.intersection(*months_list[1:])
+    if shared == base:
+        return 'Full-Actual', tuple(sorted(base))
+    if not get_deficient_months(shared, cal_months, 2):
+        return 'Partial-Actual', tuple(sorted(shared))
+    return 'Climatology', None
+
+# ==========================================================
+# STEP 3: PROCESSING & CACHING
+# ==========================================================
+
+def compute_window_cache(base_id, ds_config, ds_files, seasons, reasons,
+                         exp_ids, obs_ids, exp_labels, pairwise_plan,
+                         closeness_plan):
+    '''
+    Step 3: computes CHI and PSI on the target levels and grid for each window
+    in reasons and each season, for Base, then exp_ids, then obs_ids, via
+    cache_dataset. The only step that loads data.
+
+    Base is audited against TARGET_LEVELS, and each comparison against Base's
+    resulting levels. A comparison that fails is excluded and nothing is
+    cached for it; a Base failure exits.
+
+    Sets 'levels' in pairwise_plan for each comparison that did not fail, and
+    in closeness_plan for each pair where neither failed: the levels its two
+    pairwise plans share.
+
+    Returns (exp_ids, obs_ids, window_cache, failed_ds):
+      exp_ids, obs_ids : comparisons that did not fail, in input order
+      window_cache     : (ds_id, window, season) -> {'CHI', 'PSI'}
+      failed_ds        : ds_id -> reason, for each failed comparison
+    '''
+    window_cache, failed_ds = {}, {}
+    # Calendar months needed by any requested season, in calendar order
+    cal_months = sorted({m for s in seasons for m in SEASON_MONTHS[s]})
+
+    # Base is audited against TARGET_LEVELS; every comparison against Base's
+    # resulting levels
+    print(f'{TAG}  Base Experiment: {base_id}')
+    entries, levels, _ = cache_dataset(
+        base_id, ds_config[base_id], ds_files[base_id], reasons[base_id],
+        TARGET_LEVELS, seasons, cal_months, exp_labels, True)
+    window_cache.update(entries)
+
+    for label, group in (('Experiment Comparisons', exp_ids),
+                         ('Observation Comparisons', obs_ids)):
+        print(f'{TAG}  {label}:')
+        for i, ds_id in enumerate(group, 1):
+            # Experiment comparisons also show their short label (e.g. ExpCmp1)
+            suffix = f' ({exp_labels[ds_id]})' if ds_id in exp_labels else ''
+            print(f'{TAG}    ({i} of {len(group)}) {ds_id}{suffix}')
+            entries, ds_levels, failed = cache_dataset(
+                ds_id, ds_config[ds_id], ds_files[ds_id], reasons[ds_id],
+                levels, seasons, cal_months, exp_labels, False)
+            if failed:
+                failed_ds[ds_id] = failed
+                continue
+            window_cache.update(entries)
+            pairwise_plan[ds_id]['levels'] = ds_levels
+
+    exp_ids = [e for e in exp_ids if e not in failed_ds]
+    obs_ids = [o for o in obs_ids if o not in failed_ds]
+
+    # A closeness plan's levels are those its two pairwise plans share
+    for (exp_id, obs_id), plan in closeness_plan.items():
+        if exp_id in exp_ids and obs_id in obs_ids:
+            plan['levels'] = sorted(set(pairwise_plan[exp_id]['levels'])
+                                    & set(pairwise_plan[obs_id]['levels']))
+
+    return exp_ids, obs_ids, window_cache, failed_ds
+
+def cache_dataset(ds_id, config, files_dict, ds_reasons, ref_levels, seasons,
+                  cal_months, exp_labels, is_base):
+    '''
+    Returns (entries, levels, failed) for one dataset. entries maps
+    (ds_id, window, season) -> {'CHI', 'PSI'} on the target levels and grid,
+    for each window in ds_reasons (window -> tags) and each season; levels are
+    those kept by audit_grid against ref_levels; failed is None, or the reason
+    the dataset failed (entries and levels are then None).
+
+    Logs each window with why it is needed. Fails if any file fails to load,
+    or if any season has a level missing U or V in every cell; Base (is_base)
+    exits instead.
+    '''
+    windows = sorted(ds_reasons)
+    window_word = 'window' if len(windows) == 1 else 'windows'
+    print(f'{TAG}      Requires {len(windows)} {window_word}:')
+    for window in windows:
+        # Reason: Base's requested window, else shared with other datasets,
+        # else own climatology
+        tags = ds_reasons[window]
+        shared = sorted(exp_labels.get(t, t) for t in tags
+                        if not t.startswith('__'))
+        if '__REQUESTED__' in tags:
+            reason = 'requested window'
+        elif shared:
+            reason = f'overlap with {format_name_list(shared)}'
+        else:
+            reason = 'own climatology'
+        print(f'{TAG}        {window[0]}\u2013{window[-1]} ({len(window)} months) '
+              f'\u2014 {reason}')
+
+    try:
+        means = accumulate_monthly_means(ds_id, config, files_dict, windows,
+                                         ref_levels, cal_months)
+    except Exception:
+        for line in traceback.format_exc().splitlines():
+            print(f'{TAG}        {line}')
+        if is_base:
+            print(f'{TAG}      ERROR: Base Experiment failed to load required '
+                  'file(s). File(s) may be corrupt or unreadable. Exiting.')
+            sys.exit(1)
+        print(f'{TAG}      ERROR: {ds_id} failed to load required file(s). '
+              'File(s) may be corrupt or unreadable. Excluding entirely.')
+        return None, None, 'Failed to load required file(s)'
+
+    entries = {}
+    levels = interp = None
+    for window in windows:
+        for season in seasons:
+            season_ds = compute_weighted_season(means[window], season)
+
+            # A level missing U or V in every cell fails the dataset
+            all_nan = (season_ds['U'].isnull()
+                       | season_ds['V'].isnull()).all(dim=['lat', 'lon'])
+            bad_levels = season_ds.lev.values[all_nan.values]
+            if bad_levels.size:
+                print(f'{TAG}      ERROR: {ds_id} {window[0]}\u2013{window[-1]} '
+                      f'{season} has fully missing level(s) '
+                      f'{format_level_list(bad_levels)}. '
+                      'Data may be corrupt.')
+                if is_base:
+                    print(f'{TAG}      ERROR: Base Experiment has corrupt data. '
+                          'Exiting.')
+                    sys.exit(1)
+                print(f'{TAG}      ERROR: Excluding {ds_id} entirely.')
+                return (None, None,
+                        'Fully missing level(s) in a cached window/season')
+
+            # Levels and grid are a property of the dataset, so audited once
+            if levels is None:
+                levels, interp = audit_grid(season_ds, ref_levels, is_base)
+
+            chi, psi = calc_chi_psi(season_ds)
+            del season_ds
+            if interp:
+                chi = chi.interp(lev=levels, method='linear')
+                psi = psi.interp(lev=levels, method='linear')
+            else:
+                chi = chi.sel(lev=levels)
+                psi = psi.sel(lev=levels)
+            chi = chi.interp(lat=TARGET_LAT, lon=TARGET_LON, method='linear')
+            psi = psi.interp(lat=TARGET_LAT, lon=TARGET_LON, method='linear')
+            entries[(ds_id, window, season)] = {'CHI': chi, 'PSI': psi}
+
+    del means
+    gc.collect()
+    return entries, levels, None
+
+def audit_grid(season_ds, ref_levels, is_base):
+    '''
+    Returns (levels, interp) for one dataset, logging its level and horizontal
+    grid audit. levels: the ref_levels within the range of season_ds's levels;
+    interp: True if any of those is not among season_ds's levels, so must be
+    interpolated. Any other ref_levels are out-of-bounds.
+
+    Base (is_base): exits if no levels remain, and logs the reduced level list
+    if any are out-of-bounds.
+    '''
+    found = season_ds.lev.values
+    lo, hi = np.min(found), np.max(found)
+    levels = [l for l in ref_levels if lo <= l <= hi]
+    matched = [l for l in levels if l in found]
+    interpolated = [l for l in levels if l not in found]
+    out_of_bounds = [l for l in ref_levels if l not in levels]
+
+    parts = [f'{len(matched)}/{len(ref_levels)} matched natively']
+    if interpolated:
+        parts.append(f'{len(interpolated)} interpolated '
+                     f'({format_level_list(interpolated)})')
+    if out_of_bounds:
+        parts.append(f'{len(out_of_bounds)} out-of-bounds/skipped '
+                     f'({format_level_list(out_of_bounds)})')
+    print(f'{TAG}      Levels: ' + ', '.join(parts))
+
+    if is_base:
+        if not levels:
+            print(f'{TAG}      ERROR: Base has no usable pressure levels. '
+                  'Exiting.')
+            sys.exit(1)
+        if out_of_bounds:
+            print(f'{TAG}      Effective Levels reduced to {len(levels)}. '
+                  'All comparisons will be limited to this list.')
+
+    n_lat, n_lon = season_ds.lat.shape[0], season_ds.lon.shape[0]
+    if n_lat == len(TARGET_LAT) and n_lon == len(TARGET_LON):
+        print(f'{TAG}      Horizontal Grid: matches target ({n_lat}x{n_lon}). '
+              'No interpolation required')
+    else:
+        print(f'{TAG}      Horizontal Grid: native ({n_lat}x{n_lon}) '
+              f'interpolated to target ({len(TARGET_LAT)}x{len(TARGET_LON)})')
+
+    return levels, bool(interpolated)
+
+def format_level_list(levels):
+    '''
+    Returns non-empty levels as a comma-separated string, each formatted with
+    :g (e.g. '500, 0.4').
+    '''
+    return ', '.join(f'{lev:g}' for lev in levels)
+
+def format_name_list(names):
+    '''Returns a non-empty list of names as 'A', 'A and B', or 'A, B, and C'.'''
+    if len(names) <= 2:
+        return ' and '.join(names)
+    return ', '.join(names[:-1]) + f', and {names[-1]}'
+
+def accumulate_monthly_means(ds_id, config, files_dict, windows, levels,
+                             cal_months):
+    '''
+    Returns means: window -> {calendar month: Dataset of U and V}, the mean of
+    each window's months in that calendar month, for every window and every
+    calendar month in cal_months. Raises if any file fails to load.
+
+    Each calendar month's files are loaded once for all windows and masked by
+    mask_nonphysical_winds before averaging. Yearly (is_yearly) files are
+    loaded whole, once, for each year with a needed month; months not in
+    cal_months are dropped before masking.
+    '''
+    means = {window: {} for window in windows}
+
+    year_ds = None
+    if config['is_yearly']:
+        years = sorted({ym[:4] for window in windows for ym in window
+                        if int(ym[4:6]) in cal_months})
+        year_files = {f'{y}{m:02d}': files_dict[f'{y}{m:02d}']
+                      for y in years for m in range(1, 13)
+                      if f'{y}{m:02d}' in files_dict}
+        year_ds = load_dataset(year_files, config, levels).compute()
+        keep = [t for t in year_ds.time.values
+                if int(str(t)[4:6]) in cal_months]
+        year_ds = mask_nonphysical_winds(year_ds.sel(time=keep), ds_id)
+
+    for cal_month in cal_months:
+        # Each window's months in this calendar month, and all of them together
+        window_yms = {window: [ym for ym in window if int(ym[4:6]) == cal_month]
+                      for window in windows}
+        yms = sorted({ym for w_yms in window_yms.values() for ym in w_yms})
+        if year_ds is not None:
+            month_ds = year_ds.sel(time=yms)
+        else:
+            month_files = {ym: files_dict[ym] for ym in yms}
+            month_ds = mask_nonphysical_winds(
+                load_dataset(month_files, config, levels).compute(), ds_id)
+        for window in windows:
+            means[window][cal_month] = month_ds.sel(
+                time=window_yms[window]).mean(dim='time', skipna=True)
+        del month_ds
+        gc.collect()
+
+    del year_ds
+    gc.collect()
+    return means
+
+def mask_nonphysical_winds(ds, ds_id):
+    '''
+    Returns ds with U and V set to NaN in every cell where |U| or |V| exceeds
+    MAX_PHYSICAL_WIND. ds must already be loaded into memory.
+
+    If any cell is masked, logs a warning with the total count, then one line
+    per affected month giving the count at each affected level.
+    '''
+    bad = ((np.abs(ds['U']) > MAX_PHYSICAL_WIND)
+           | (np.abs(ds['V']) > MAX_PHYSICAL_WIND))
+    n_bad = int(bad.sum())
+    if not n_bad:
+        return ds
+
+    counts = bad.sum(dim=['lat', 'lon']).transpose('time', 'lev')
+    n_cells = ds.sizes['lat'] * ds.sizes['lon']
+    levs = counts.lev.values
+
+    print(f'{TAG}      WARNING: {ds_id} contains {n_bad:,} cell(s) with a wind '
+          f'component beyond {MAX_PHYSICAL_WIND:g} m/s - masking as missing. '
+          'Source data may be corrupt.')
+    for ym, row in zip(counts.time.values, counts.values):
+        hits = [(float(lev), int(c)) for lev, c in zip(levs, row) if c > 0]
+        if hits:
+            detail = ', '.join(f'{lev:g}hPa={c:,}' for lev, c in hits)
+            print(f'{TAG}        {ym}: {detail} (of {n_cells:,} cells/level)')
+
+    return ds.where(~bad)
+
+def compute_weighted_season(means, season):
+    '''
+    Returns the mean of means (calendar month -> Dataset) over the season's
+    calendar months, each weighted by its days in DAYS_IN_MONTH. Every one of
+    the season's calendar months must be in means.
+    '''
+    months = SEASON_MONTHS[season]
+    total = means[months[0]] * DAYS_IN_MONTH[months[0]]
+    weight = float(DAYS_IN_MONTH[months[0]])
+    for m in months[1:]:
+        total += means[m] * DAYS_IN_MONTH[m]
+        weight += DAYS_IN_MONTH[m]
+    return total / weight
+
+def calc_chi_psi(ds):
+    '''
+    Returns (chi, psi): velocity potential and streamfunction from ds's U and V
+    (m/s), on ds's own grid and levels, scaled by 1e-6 (units of 10^6 m^2/s).
+    Each level's cosine-of-latitude weighted global mean is subtracted.
+    '''
+    # NaN winds are set to 0 before the spherical harmonic transform
+    u = ds['U'].fillna(0.0)
+    v = ds['V'].fillna(0.0)
+
+    vw = VectorWind(u, v)
+    chi = vw.velocitypotential() * 1e-6
+    psi = vw.streamfunction() * 1e-6
+
+    # Subtract each level's weighted global mean on this grid, before any
+    # interpolation to the target grid
+    weights = np.cos(np.deg2rad(chi.lat))
+    chi = chi - chi.weighted(weights).mean(dim=['lat', 'lon'])
+    psi = psi - psi.weighted(weights).mean(dim=['lat', 'lon'])
+
+    return chi, psi
+
+# ==========================================================
+# DATA LOADING
+# ==========================================================
+
+def load_dataset(files_dict, config, target_levels=None):
+    '''
+    Lazily loads continuous NetCDF files into memory. Standardizes wind names
+    to U/V and coordinates to lat/lon/lev.
+    '''
+    if config['format'] == 'grib':
+        return load_grib_dataset(files_dict, config, target_levels)
+
+    file_paths = []
+    for m in sorted(files_dict.keys()):
+        if files_dict[m] not in file_paths:
+            file_paths.append(files_dict[m])
+
+    try:
+        ds = xr.open_mfdataset(file_paths, engine='netcdf4', combine='nested',
+                               concat_dim='time', data_vars='minimal',
+                               coords='minimal', compat='override', join='override',
+                               chunks='auto',
+                               preprocess=lambda d: _standardize_coords(d, config))
+
+        ds = ds[['U', 'V']]
+        ds = wrap_longitudes(ds)
+
+        if 'time' in ds.coords:
+            ds = ds.drop_vars('time', errors='ignore')
+
+        ds = ds.assign_coords(time=("time", sorted(files_dict.keys())))
+
+        if target_levels:
+            ds = snap_levels_to_targets(ds, target_levels)
+            valid_targets = [t for t in target_levels if t in ds.lev.values]
+            ds = ds.sel(lev=valid_targets)
+
+        return ds
+    except Exception as e:
+        raise RuntimeError(f'Failed processing file(s): {file_paths}') from e
+
+def load_grib_dataset(files_dict, config, target_levels=None):
+    '''
+    Custom reader for NCEP GRIB data. Bypasses malformed grid headers by
+    extracting dimensions manually. Returns an xarray Dataset mimicking NetCDF.
+    Filters explicitly for isobaric levels to prevent duplicate dimension crashes.
+    '''
+    ds_list = []
+
+    # Reference parameter codes for this dataset, if one was configured
+    param_codes = parse_ctl_param_codes(config['ctl']) if config.get('ctl') else None
+    for ym, filepath in sorted(files_dict.items()):
+        try:
+            grbs = pygrib.open(filepath)
+            u_msgs = select_grib_msgs(grbs, config['u'], param_codes)
+            v_msgs = select_grib_msgs(grbs, config['v'], param_codes)
+
+            msg = u_msgs[0]
+            Nj, Ni = msg['Nj'], msg['Ni']
+            lat_first = msg['latitudeOfFirstGridPointInDegrees']
+            lat_last = msg['latitudeOfLastGridPointInDegrees']
+            lon_first = msg['longitudeOfFirstGridPointInDegrees']
+
+            try:
+                lon_increment = msg['iDirectionIncrementInDegrees']
+            except Exception:
+                lon_increment = 360.0 / Ni
+            lon = lon_first + lon_increment * np.arange(Ni)
+
+            try:
+                lat_increment = msg['jDirectionIncrementInDegrees']
+                expected_span = lat_increment * (Nj - 1)
+                actual_span = abs(lat_last - lat_first)
+                if not np.isclose(expected_span, actual_span, atol=0.01):
+                    print(f'{TAG}      WARNING: Latitude span mismatch for {filepath} - expected {expected_span:.3f}, got {actual_span:.3f}.')
+            except Exception:
+                pass
+            lat = np.linspace(lat_first, lat_last, Nj)
+
+            levs = np.array([m.level for m in u_msgs])
+
+            u_data = np.stack([m.values for m in u_msgs])
+            v_data = np.stack([m.values for m in v_msgs])
+
+            ds = xr.Dataset({
+                'U': (['lev', 'lat', 'lon'], u_data),
+                'V': (['lev', 'lat', 'lon'], v_data)
+            }, coords={'time': [ym], 'lev': levs, 'lat': lat, 'lon': lon})
+            ds_list.append(ds)
+            grbs.close()
+        except Exception as e:
+            raise RuntimeError(f'Failed processing file: {filepath}') from e
+
+    ds_full = xr.concat(ds_list, dim='time', data_vars='minimal', coords='minimal', compat='override')
+    ds_full = wrap_longitudes(ds_full)
+    if target_levels:
+        ds_full = snap_levels_to_targets(ds_full, target_levels)
+        valid_targets = [t for t in target_levels if t in ds_full.lev.values]
+        ds_full = ds_full.sel(lev=valid_targets)
+    return ds_full
+
+def parse_ctl_param_codes(ctl_path):
+    '''
+    Parses a GrADS .ctl descriptor file's 'vars' section into a mapping of
+    variable name to GRIB parameter code (e.g. {'UWND': 33, 'VWND': 34}).
+    Used as a stable alternative to shortName-based selection for GRIB
+    datasets whose files report shortName as 'unknown' for some portion of
+    their record - the raw numeric parameter code remains valid across
+    that same span.
+    '''
+    codes = {}
+    with open(ctl_path) as f:
+        in_vars = False
+        for line in f:
+            stripped = line.strip()
+            if stripped.lower().startswith('vars'):
+                in_vars = True
+                continue
+            if stripped.lower().startswith('endvars'):
+                break
+            if in_vars and stripped:
+                parts = stripped.split()
+                var_name = parts[0]
+                # Third token holds 'code,table,levelType' - only the
+                # code (before the first comma) is needed here.
+                code = int(parts[2].split(',')[0])
+                codes[var_name] = code
+    return codes
+
+def select_grib_msgs(grbs, varname, param_codes):
+    '''Selects GRIB messages for one variable, by parameter code if available, else by shortName.'''
+    if param_codes is not None:
+        return grbs.select(indicatorOfParameter=param_codes[varname], typeOfLevel='isobaricInhPa')
+    return grbs.select(shortName=varname, typeOfLevel='isobaricInhPa')
+
+def _standardize_coords(ds, config):
+    '''
+    Renames wind variables to U/V and coordinates to lat/lon/lev for a
+    single file. Applied per-file, before multiple files are merged
+    together, so files with inconsistent native coordinate names (e.g.
+    one file using 'level', another using 'levelist' for the same
+    physical dimension) are already consistent by the time they're
+    combined, rather than colliding afterward.
+    '''
+    rename_dict = {}
+    if config['u'] != 'U': rename_dict[config['u']] = 'U'
+    if config['v'] != 'V': rename_dict[config['v']] = 'V'
+
+    for c in ds.coords:
+        c_lower = c.lower()
+        if c_lower in ['latitude', 'lat'] and c != 'lat':
+            rename_dict[c] = 'lat'
+        elif c_lower in ['longitude', 'lon'] and c != 'lon':
+            rename_dict[c] = 'lon'
+        elif c_lower in ['level', 'lev', 'plev', 'levelist'] and c != 'lev':
+            rename_dict[c] = 'lev'
+
+    if rename_dict:
+        ds = ds.rename(rename_dict)
+    return ds
+
+def snap_levels_to_targets(ds, target_levels, rel_tol=0.001):
+    '''
+    Snaps dataset levels to exact target levels using a relative
+    tolerance (percentage) to fix floating point inaccuracies.
+    (e.g., 0.1% tolerance dynamically scales across the pressure column)
+    '''
+    if 'lev' not in ds.coords:
+        return ds
+
+    new_levs = []
+    for val in ds.lev.values:
+        val_f = float(val)
+        closest_t = min(target_levels, key=lambda t: abs(t - val_f))
+
+        diff_pct = abs(closest_t - val_f) / closest_t if closest_t != 0 else abs(val_f)
+
+        if diff_pct <= rel_tol:
+            new_levs.append(closest_t)
+        else:
+            new_levs.append(val_f)
+
+    return ds.assign_coords(lev=new_levs)
+
+def wrap_longitudes(ds):
+    '''Wraps 0-360 longitudes to -180-180 and sorts them to prevent half-earth NaNs.'''
+    if 'lon' not in ds.coords:
+        return ds
+    if float(ds.lon.max()) > 180:
+        ds = ds.assign_coords(lon=(((ds.lon + 180) % 360) - 180))
+        ds = ds.sortby('lon')
+    return ds
+
+# ==========================================================
+# STEP 4: PLOT GENERATION
+# ==========================================================
+
+def plot_pairwise(base_id, cmp_id, plan, window_cache, lev, season, plotsdir):
+    '''Builds metadata and generates the CHI/PSI pairwise plots for one comparison dataset at one level/season.'''
+    base = window_cache[(base_id, plan['base_cache_window'], season)]
+    cmp = window_cache[(cmp_id, plan['ds_cache_window'], season)]
+
+    base_meta = build_meta(base_id, 'Actual', plan['base_cache_window'], season)
+    cmp_meta = build_meta(cmp_id, plan['label'], plan['ds_cache_window'], season)
+
+    plot_chi_psi('CHI', lev, base['CHI'].sel(lev=lev), cmp['CHI'].sel(lev=lev), base_meta, cmp_meta, plotsdir, season)
+    plot_chi_psi('PSI', lev, base['PSI'].sel(lev=lev), cmp['PSI'].sel(lev=lev), base_meta, cmp_meta, plotsdir, season)
+
+def plot_triple(base_id, exp_id, obs_id, plan, window_cache, lev, season, plotsdir):
+    '''Builds metadata and generates the CHI/PSI Closeness plots for one Base/Cmp/Obs triple at one level/season.'''
+    base = window_cache[(base_id, plan['base_cache_window'], season)]
+    exp = window_cache[(exp_id, plan['exp_cache_window'], season)]
+    obs = window_cache[(obs_id, plan['obs_cache_window'], season)]
+
+    base_meta = build_meta(base_id, 'Actual', plan['base_cache_window'], season)
+    exp_meta = build_meta(exp_id, plan['exp_label'], plan['exp_cache_window'], season)
+    obs_meta = build_meta(obs_id, plan['obs_label'], plan['obs_cache_window'], season)
+
+
+    same_window = (plan['exp_cache_window'] == plan['obs_cache_window'])
+
+    plot_closeness('CHI', lev, base['CHI'].sel(lev=lev), exp['CHI'].sel(lev=lev), obs['CHI'].sel(lev=lev),
+                   base_meta, exp_meta, obs_meta, same_window, plotsdir, season)
+    plot_closeness('PSI', lev, base['PSI'].sel(lev=lev), exp['PSI'].sel(lev=lev), obs['PSI'].sel(lev=lev),
+                   base_meta, exp_meta, obs_meta, same_window, plotsdir, season)
+
+def build_meta(ds_id, label, months, season):
+    '''
+    Builds the metadata dict used for plot titles/sidebars: dataset id, a
+    simplified Actual/Climatology label, the true start/end of the full
+    window (never filtered by season - Beg/End always reflects the whole
+    resolved window, e.g. the full requested date range, regardless of
+    which season is being plotted), and the season-instance count (which
+    does need season-filtering, handled internally by
+    get_season_count_str).
+    '''
+    req_months = SEASON_MONTHS[season]
+    display_label = 'Climatology' if label == 'Climatology' else 'Actual'
+    return {
+        'id': ds_id, 'label': display_label,
+        'b_date': format_date_str(months[0]),
+        'e_date': format_date_str(months[-1]),
+        'n_seas': get_season_count_str(months, req_months)
+    }
+
+def get_season_count_str(months_list, t_months):
+    '''Calculates the fractional number of seasons present'''
+    if not months_list: return '0'
+    season_months = [m for m in months_list if int(m[4:6]) in t_months]
+    num_seasons = len(season_months) / len(t_months)
+    return f'{num_seasons:.1f}'.rstrip('0').rstrip('.')
+
+def format_date_str(ym_str):
+    '''Converts YYYYMM to formatted string (e.g. JAN 1980)'''
+    return f'{MONTH_ABBR[int(ym_str[4:6])]} {ym_str[:4]}'
+
+# ==========================================================
+# PLOTTING ENGINES & UTILITIES
+# ==========================================================
+
+def plot_chi_psi(var_name, level, base_da, cmp_da,
+                 base_meta, cmp_meta, plotsdir, season):
+    '''Standard 3-panel Cartopy plotting engine for Base, CMP, and Difference.'''
+    # Derive the difference field and each panel's area-weighted stats
+    # here, alongside the raw fields they describe, so this function owns
+    # everything it plots.
+    diff_da = base_da - cmp_da
+    base_stats = calc_area_weighted_stats(base_da)
+    cmp_stats = calc_area_weighted_stats(cmp_da)
+    diff_stats = calc_area_weighted_stats(diff_da)
+
+    fig, (ax_b, ax_c, ax_d), cax = create_panel_figure()
+
+    var_desc = VAR_DESCRIPTIONS[var_name]
+    fig.suptitle(f'{level:g}-mb {var_desc} (x $10^6$)', fontsize=SUPTITLE_FONTSIZE,
+                x=PANEL_L + PANEL_W / 2, y=SUPTITLE_Y, ha='center')
+
+    # Shared spacing basis for both panels' contour lines below - derived
+    # only from Base, so Base and CMP remain directly comparable. Each
+    # panel is identified by dataset, variable, level, and season, so a
+    # capped-level warning names the exact field responsible.
+    spacing_basis = get_robust_max(base_da)
+    draw_labeled_contours(ax_b, base_da.lon, base_da.lat, base_da, spacing_basis,
+                          f'{base_meta["id"]} {var_name} {level:g}mb {season}')
+    draw_labeled_contours(ax_c, cmp_da.lon, cmp_da.lat, cmp_da, spacing_basis,
+                          f'{cmp_meta["id"]} {var_name} {level:g}mb {season}')
+
+    ax_b.set_title(f"{base_meta['id']}   {season} ({base_meta['label']}, {base_meta['n_seas']})")
+    ax_c.set_title(f"{cmp_meta['id']}   {season} ({cmp_meta['label']}, {cmp_meta['n_seas']})")
+    format_map_axes(ax_b)
+    format_map_axes(ax_c)
+
+    # Small buffer keeps the true max off the color scale's edge
+    max_diff = get_robust_max(diff_da) * CONTOUR_LEVEL_PAD
+    bounds, cmap, norm, dq = get_symmetric_cmap(max_diff)
+    diff_lon, diff_vals = add_cyclic_point(diff_da.lon, diff_da.values)
+    cf = ax_d.contourf(diff_lon, diff_da.lat, diff_vals, levels=bounds,
+                       cmap=cmap, norm=norm, extend='both', transform=DATA_CRS)
+
+    ax_d.set_title(f'{level:g}-mb Difference (Top\u2013Middle)')
+    format_map_axes(ax_d)
+
+    cb = fig.colorbar(cf, cax=cax, orientation='horizontal', ticks=bounds)
+    cb.ax.tick_params(labelsize=CBAR_TICK_FONTSIZE)
+    relabel_colorbar_ticks(cb, bounds, axis='x')
+
+    # Sidebar text is left-aligned and anchored just below each panel's own
+    # top edge, so it reads as a caption belonging to that map. 'Max:'/
+    # 'Min:'/'Std:' get one extra space after the colon so their values
+    # line up with 'Mean:' (one character longer) once rendered in
+    # monospace.
+    date_block = lambda tag, meta: (
+        f'{tag} Dates:\nBeg: {meta["b_date"]}\nEnd: {meta["e_date"]}')
+
+    exp_text = f'{date_block("EXP", base_meta)}\n\n{format_stats_block(base_stats)}'
+    cmp_text = f'{date_block("CMP", cmp_meta)}\n\n{format_stats_block(cmp_stats)}'
+
+    # The pairing's Actual/Climatology label is identical for both Base and
+    # CMP (resolved jointly, not per-panel), so either meta's label works
+    # here. A Climatology pairing means the two panels above were NOT
+    # differenced over the same calendar dates - each fell back
+    # independently to its own multi-year climatology window - so this
+    # warns rather than implying a shared comparison window exists.
+    if cmp_meta['label'] == 'Actual':
+        diff_text = f'Comparison using:\nActual Dates\n\n{format_stats_block(diff_stats)}'
+    else:
+        diff_text = f'Warning:\nActual Dates\nNOT Used!\n\n{format_stats_block(diff_stats)}'
+
+    add_sidebar_text(fig, 0, exp_text)
+    add_sidebar_text(fig, 1, cmp_text)
+    add_sidebar_text(fig, 2, diff_text)
+
+    # base_meta['id'] is always args.expid here, so no extra parameter is needed.
+    add_footer(fig, base_meta['id'])
+
+    filename = f'horiz_{cmp_meta["id"]}_{var_name.lower()}_{level:g}.{season}.png'
+    save_as_gif(fig, plotsdir, filename)
+
+def plot_closeness(var_name, level, base_da, cmp_da, obs_da,
+                   base_meta, cmp_meta, obs_meta, same_window, plotsdir, season):
+    '''3-panel Closeness plot: Base-OBS, CMP-OBS, ABS(Top)-ABS(Middle).'''
+    fig, (ax_t, ax_m, ax_b), cax_h = create_panel_figure()
+
+    # Shared vertical colorbar spanning most of the top+middle maps only
+    # (not the bottom panel) in the right margin. Unique to this plot
+    # (plot_chi_psi has no equivalent), so it stays a local axis rather
+    # than part of the shared panel-figure helper.
+    top_mid_extent = (PANEL_Y[0] + PANEL_H) - PANEL_Y[1]
+    vcbar_h = top_mid_extent * VCBAR_SPAN_FRAC
+    vcbar_y0 = PANEL_Y[1] + (top_mid_extent - vcbar_h) / 2
+    cax_v = fig.add_axes([PANEL_L + PANEL_W + VCBAR_GAP, vcbar_y0, VCBAR_W, vcbar_h])
+
+    var_desc = VAR_DESCRIPTIONS[var_name]
+    fig.suptitle(f'{level:g}-mb {var_desc} (x $10^6$)   {season}', fontsize=SUPTITLE_FONTSIZE,
+                x=PANEL_L + PANEL_W / 2, y=SUPTITLE_Y, ha='center')
+
+    top_diff = base_da - obs_da
+    mid_diff = cmp_da - obs_da
+    bot_diff = abs(top_diff) - abs(mid_diff)
+
+    # Area-weighted stats for each panel's sidebar.
+    top_stats = calc_area_weighted_stats(top_diff)
+    mid_stats = calc_area_weighted_stats(mid_diff)
+    bot_stats = calc_area_weighted_stats(bot_diff, include_mean=True)
+
+    # Small buffer keeps the true max off the color scale's edge
+    max_v = get_robust_max(top_diff) * CONTOUR_LEVEL_PAD
+    bounds_v, cmap_v, norm_v, _ = get_symmetric_cmap(max_v)
+
+    top_lon, top_vals = add_cyclic_point(top_diff.lon, top_diff.values)
+    mid_lon, mid_vals = add_cyclic_point(mid_diff.lon, mid_diff.values)
+
+    cf_t = ax_t.contourf(top_lon, top_diff.lat, top_vals, levels=bounds_v,
+                         cmap=cmap_v, norm=norm_v, extend='both', transform=DATA_CRS)
+    ax_m.contourf(mid_lon, mid_diff.lat, mid_vals, levels=bounds_v,
+                  cmap=cmap_v, norm=norm_v, extend='both', transform=DATA_CRS)
+
+    # Same buffer as top/middle panels
+    max_h = get_robust_max(bot_diff) * CONTOUR_LEVEL_PAD
+    bounds_h, cmap_h, norm_h, _ = get_symmetric_cmap(max_h)
+    bot_lon, bot_vals = add_cyclic_point(bot_diff.lon, bot_diff.values)
+    cf_b = ax_b.contourf(bot_lon, bot_diff.lat, bot_vals, levels=bounds_h,
+                         cmap=cmap_h, norm=norm_h, extend='both', transform=DATA_CRS)
+
+    ax_t.set_title(f"{base_meta['id']} ({base_meta['label']}, {base_meta['n_seas']}) \u2013 {obs_meta['id']} ({obs_meta['label']}, {obs_meta['n_seas']})")
+    ax_m.set_title(f"{cmp_meta['id']} ({cmp_meta['label']}, {cmp_meta['n_seas']}) \u2013 {obs_meta['id']} ({obs_meta['label']}, {obs_meta['n_seas']})")
+    ax_b.set_title(f"Closeness to {obs_meta['id']}: ABS(Top) \u2013 ABS(Middle)")
+
+    for ax in (ax_t, ax_m, ax_b):
+        format_map_axes(ax)
+
+    cb_v = fig.colorbar(cf_t, cax=cax_v, orientation='vertical', ticks=bounds_v)
+    relabel_colorbar_ticks(cb_v, bounds_v, axis='y', allow_skip=False)
+    cb_v.ax.tick_params(labelsize=CBAR_TICK_FONTSIZE)
+    cb_h = fig.colorbar(cf_b, cax=cax_h, orientation='horizontal', ticks=bounds_h)
+    relabel_colorbar_ticks(cb_h, bounds_h, axis='x')
+    cb_h.ax.tick_params(labelsize=CBAR_TICK_FONTSIZE)
+
+    def actual_or_warning_block(meta):
+        '''Dates Used when this leg is Actual; an explicit warning when it
+        fell back to Climatology instead, since no single shared date
+        range exists in that case (the subplot title already says
+        'Climatology' for the dataset in question).'''
+        if meta['label'] == 'Actual':
+            return f'Dates Used:\nBeg: {meta["b_date"]}\nEnd: {meta["e_date"]}'
+        return 'Warning:\nActual Dates\nNOT Used!'
+
+    top_text = f'{actual_or_warning_block(obs_meta)}\n\n{format_stats_block(top_stats)}'
+    mid_text = f'{actual_or_warning_block(cmp_meta)}\n\n{format_stats_block(mid_stats)}'
+
+    # The bottom (Closeness) panel combines both legs above, so its own
+    # date/warning block depends on whether they truly share one window
+    # (Unified - print it), independently fell back to Climatology on both
+    # sides, or landed on two different outcomes/windows (Mismatched).
+    if same_window and cmp_meta['label'] == 'Actual' and obs_meta['label'] == 'Actual':
+        bottom_block = f'Dates Used:\nBeg: {obs_meta["b_date"]}\nEnd: {obs_meta["e_date"]}'
+    elif cmp_meta['label'] == 'Climatology' and obs_meta['label'] == 'Climatology':
+        bottom_block = 'Warning:\nCloseness\nCalculated From\nClimatologies!'
+    else:
+        bottom_block = 'Warning:\nCloseness\nCalculated From\nMismatched\nWindows\n(see above)!'
+    bot_text = f'{bottom_block}\n\n{format_stats_block(bot_stats)}'
+
+    add_sidebar_text(fig, 0, top_text)
+    add_sidebar_text(fig, 1, mid_text)
+    add_sidebar_text(fig, 2, bot_text)
+
+    # base_meta['id'] is always args.expid here, so no extra parameter is needed.
+    add_footer(fig, base_meta['id'])
+
+    filename = f'horiz_{cmp_meta["id"]}_{var_name.lower()}_{level:g}_closeness_{obs_meta["id"]}.{season}.png'
+    save_as_gif(fig, plotsdir, filename)
+
+def calc_area_weighted_stats(da, include_mean=False):
+    '''
+    Calculates physically accurate spatial statistics (max, min, and
+    standard deviation) weighted by the cosine of latitude, which accounts
+    for grid cells shrinking in area toward the poles. Uses xarray's
+    .weighted() accessor so std (and mean, if requested) are correctly
+    normalized jointly across lat and lon, with NaN cells excluded from
+    both the sum and the weight normalization.
+
+    Mean is only included when include_mean=True. For most fields here
+    (CHI/PSI and their plain differences), the global mean is already
+    forced to ~0 on the native grid before any interpolation, so
+    displaying it elsewhere would mostly just show interpolation
+    residue rather than a meaningful value. The one exception is a
+    difference of absolute values (e.g. Closeness's ABS(Top)-ABS(Middle)
+    panel), which has no such built-in zero and where the mean is a real,
+    meaningful summary.
+    '''
+    weights = np.cos(np.deg2rad(da.lat))
+
+    d_max = float(da.max().values)
+    d_min = float(da.min().values)
+    d_std = float(da.weighted(weights).std(dim=['lat', 'lon']).values)
+
+    stats = {'max': d_max, 'min': d_min, 'std': d_std}
+    if include_mean:
+        stats['mean'] = float(da.weighted(weights).mean(dim=['lat', 'lon']).values)
+    return stats
+
+def create_panel_figure():
+    '''
+    Builds the 3-panel map figure skeleton (fixed figsize, panel
+    size/position, and horizontal colorbar axis) shared by plot_chi_psi
+    and plot_closeness. Returns (fig, [ax_top, ax_mid, ax_bot], cax_h).
+    '''
+    fig = plt.figure(figsize=FIGSIZE)
+    axes = [fig.add_axes([PANEL_L, y, PANEL_W, PANEL_H], projection=PROJECTION) for y in PANEL_Y]
+    cax_h = fig.add_axes([PANEL_L, CBAR_Y, PANEL_W, CBAR_H])
+    return fig, axes, cax_h
+
+def get_robust_max(da, percentile=99.0):
+    '''
+    Calculates a robust maximum to prevent single-point outliers from
+    washing out plots. NaN-aware: isolated NaN cells (e.g. a handful of
+    pole/edge artifacts) are ignored automatically and do not affect the
+    result. Raises if the entire input is NaN, since that indicates a
+    genuine upstream processing failure that should be surfaced clearly
+    and traced to its source, not silently produce a bad plot.
+    '''
+    if np.all(np.isnan(da.values)):
+        raise ValueError(f'entire field is NaN ({da.values.size} cells)')
+    robust_max = float(np.nanpercentile(np.abs(da.values), percentile))
+    if robust_max < 1e-6:
+        robust_max = float(np.nanmax(np.abs(da.values)))
+    return max(robust_max, 1e-6)
+
+def draw_labeled_contours(ax, lon, lat, data, spacing_basis, field_desc, label_interval=3):
+    '''
+    Shades negative regions gray and overlays symmetric black contour
+    lines.
+
+    spacing_basis sets the interval between lines (h below) and is
+    typically shared across multiple panels (e.g. Base and CMP both use
+    Base's percentile-based max) so their spacing is directly comparable.
+
+    The number of levels, however, is decided per call from this panel's
+    own extent, not from spacing_basis - so a real, spatially coherent
+    peak beyond the shared spacing_basis still gets its own contour line
+    here, rather than being left as a flat, line-free gap, even while the
+    spacing itself stays identical across panels.
+
+    That extent is measured with the same robust percentile used for the
+    colorbar scales rather than the raw maximum, so a handful of
+    anomalous cells cannot inflate the line count for an entire panel,
+    and it is then capped at MAX_CONTOUR_LEVELS. CHI and PSI are smooth
+    by construction (both are inversions of a Laplacian), so a field
+    whose robust extent still exceeds the cap is almost certainly
+    non-physical rather than merely energetic - the cap keeps such a
+    field cheap to draw, and the warning reports the measured extent so
+    the problem can be traced back to its source dataset.
+
+    field_desc identifies the panel (dataset, variable, level, season) in
+    that warning, since the cap firing points at a data problem rather
+    than a plotting one.
+    '''
+    # Measured before the cyclic column is appended, since get_robust_max
+    # reads the DataArray directly and the duplicated column would not
+    # change the percentile in any case.
+    robust_extent = get_robust_max(data) * CONTOUR_LEVEL_PAD
+
+    lon, data = add_cyclic_point(lon, data)
+
+    h = round_up_to_nice(spacing_basis / 9)
+
+    # How many levels this panel's own extent calls for, independent of
+    # the (possibly shared) spacing decided above, bounded below by a
+    # readable minimum and above by the non-physical-field ceiling.
+    needed_levels = int(np.ceil(robust_extent / h))
+    n_levels = max(9, min(needed_levels, MAX_CONTOUR_LEVELS))
+
+    if needed_levels > MAX_CONTOUR_LEVELS:
+        # Lines are drawn only out to the cap, so anything beyond it is
+        # left as a flat, line-free region. The panel's own Max/Min
+        # sidebar stats still report the field's true extent.
+        print(f'{TAG}    WARNING: {field_desc} robust extent ({robust_extent:.3g}) far exceeds '
+              f'contour spacing basis ({spacing_basis:.3g}) - would need {needed_levels:,} levels, '
+              f'capped at {MAX_CONTOUR_LEVELS}. Field may be non-physical.')
+
+    clevs = h * np.arange(-n_levels, n_levels + 1)
+
+    ax.contourf(lon, lat, data, levels=[-np.inf, 0], colors=['lightgrey'],
+                alpha=0.9, transform=DATA_CRS)
+
+    plt.rcParams['contour.negative_linestyle'] = 'dashed'
+    cs = ax.contour(lon, lat, data, levels=clevs, colors='k',
+                    linewidths=1, transform=DATA_CRS)
+
+    center_idx = len(clevs) // 2
+    levels_to_label = []
+    levels_to_label.extend(clevs[center_idx::label_interval])
+    levels_to_label.extend(clevs[center_idx::-label_interval])
+    levels_to_label = sorted(list(set(levels_to_label)))
+
+    if levels_to_label:
+        labels = ax.clabel(cs, levels=levels_to_label, inline=True,
+                           fmt=lambda x: f'{x:g}', inline_spacing=15,
+                           use_clabeltext=True)
+        for l in labels:
+            l.set_bbox(dict(facecolor='white', alpha=0.8, edgecolor='none', pad=1))
+
+    return h
+
+def add_cyclic_point(lon, data):
+    '''
+    Appends one extra longitude column (a copy of the first column, at
+    lon[0] + 360) so contour/contourf draw continuously across the map's
+    seam instead of leaving a visible gap there.
+    '''
+    lon_cyclic = np.append(lon, lon[0] + 360)
+    data_cyclic = np.concatenate([data, data[..., :1]], axis=-1)
+    return lon_cyclic, data_cyclic
+
+def get_symmetric_cmap(vmax_raw=None, num_bins=15, force_bounds=None):
+    '''
+    Builds a symmetric diverging colormap with a transparent center zero bin.
+    Arrow extensions are linearly spaced from the colormap palette.
+    '''
+    if force_bounds is not None:
+        bounds = force_bounds
+    else:
+        if num_bins % 2 == 0:
+            num_bins += 1
+        h = round_up_to_nice(vmax_raw / num_bins)
+        # Generates exact half-bin boundaries skipping 0 natively
+        bounds = h * np.arange(-num_bins, num_bins + 2, 2)
+
+    # Extract linearly spaced colors (N bins + 2 for arrows)
+    # RdBu_r is used instead of a plain linear bwr interpolation because
+    # linear red/blue colormaps visually flatten out near full saturation -
+    # equal numeric steps in the outermost bins (and into the arrow colors)
+    # look far less distinct to the eye than equal steps near white, even
+    # though the underlying sampling is uniform either way.
+    colors = plt.get_cmap('RdBu_r')(np.linspace(0, 1, len(bounds) + 1))
+    under_color, over_color = colors[0], colors[-1]
+    main_colors = colors[1:-1]
+
+    # Make the exact middle bin transparent (true zero)
+    main_colors[(len(bounds) - 1) // 2] = [1.0, 1.0, 1.0, 0.0]
+
+    custom_cmap = mcolors.ListedColormap(main_colors)
+    custom_cmap.set_over(over_color)
+    custom_cmap.set_under(under_color)
+
+    return bounds, custom_cmap, mcolors.BoundaryNorm(bounds, custom_cmap.N), h
+
+def round_up_to_nice(target_h):
+    '''Rounds up to the nearest nice number (1, 2, or 5 x 10^n).'''
+    nice_h = np.concatenate([np.array([1., 2., 5.]) * (10 ** exp) for exp in range(-8, 8)])
+    return nice_h[nice_h >= target_h][0]
+
+def relabel_colorbar_ticks(cbar, bounds, fmt='{:g}', axis='x', max_digits=3, allow_skip=True):
+    '''
+    Relabels colorbar ticks, stripping trailing zeros. If strings are too
+    long, it symmetrically drops alternating labels radiating outward from
+    the zero-bin bounds to prevent text overlap. Only fires for genuinely
+    long numbers - the sign and decimal point don't count toward
+    max_digits, so short values like '-19' or '-9.5' never trigger it.
+    Pass allow_skip=False (e.g. for a vertical colorbar with plenty of
+    room) to always show every tick regardless of length.
+    '''
+    labels = [fmt.format(b) if b != 0 else '0' for b in bounds]
+
+    if allow_skip and max(len(l.replace('.', '')) for l in labels) > max_digits:
+        # The two center indices bounding the zero-bin
+        center_right = len(bounds) // 2
+        center_left = center_right - 1
+
+        for i in range(len(bounds)):
+            # The pair of bounds immediately flanking zero (distance 0) sit
+            # half the spacing apart compared to every other kept pair, so
+            # that pair is dropped first rather than kept - retaining every
+            # OTHER bound starting from the next pair out keeps spacing
+            # uniform everywhere else, and also restores the true min/max
+            # end labels.
+            dist_from_center = min(abs(i - center_left), abs(i - center_right))
+            if dist_from_center % 2 == 0:
+                labels[i] = ''
+
+    if axis == 'x':
+        cbar.ax.set_xticklabels(labels)
+    else:
+        cbar.ax.set_yticklabels(labels)
+
+def format_map_axes(ax):
+    '''Applies standard Cartopy PlateCarree formatting with fixed girdlines/labels.'''
+    ax.set_global()
+    ax.coastlines(color='black', linewidth=1)
+
+    # Ticks/labels are set directly via plain matplotlib calls (positions
+    # in the map's own projected coordinate space, not geographic
+    # coordinates) rather than through the gridliner's automatic label
+    # placement, which unreliably drops labels at the poles and at one
+    # side of the map's seam.
+    xticks_proj = np.arange(-180, 181, 60)
+    xlabels = ['0', '60E', '120E', '180', '120W', '60W', '0']
+    yticks = np.arange(-90, 91, 30)
+    ylabels = ['90S', '60S', '30S', '0', '30N', '60N', '90N']
+
+    ax.set_xticks(xticks_proj)
+    ax.set_xticklabels(xlabels, fontsize=9)
+    ax.set_yticks(yticks)
+    ax.set_yticklabels(ylabels, fontsize=9)
+    ax.tick_params(axis='both', length=0)
+
+    # Gridlines only (no automatic labels - drawn manually above).
+    ax.gridlines(xlocs=np.arange(-180, 181, 60), ylocs=yticks,
+                draw_labels=False, color='gray', alpha=0.5,
+                linestyle='--', linewidth=0.5)
+
+def format_stats_block(stats):
+    '''
+    Formats the Max/Min/(Mean/)Std lines shared by every sidebar panel.
+    Mean is only shown if present in stats. 'Max:'/'Min:'/'Std:' (4
+    characters) each get one space after the colon; 'Mean:' (5
+    characters) gets none - both forms are 5 characters wide before
+    format_stat_num's own sign/space column, so every value's first digit
+    lands in the same column regardless of which label it follows.
+    '''
+    lines = f'Max: {format_stat_num(stats["max"])}\nMin: {format_stat_num(stats["min"])}\n\n'
+    if 'mean' in stats:
+        lines += f'Mean:{format_stat_num(stats["mean"])}\nStd: {format_stat_num(stats["std"])}'
+    else:
+        lines += f'Std: {format_stat_num(stats["std"])}'
+    return lines
+
+def format_stat_num(val, budget=5):
+    '''
+    Formats a sidebar stat (max/min/mean/std) to at most `budget` displayed
+    numeral characters (sign, decimal point, and 'e' don't count toward
+    this). Chooses whichever of fixed-point or scientific notation
+    preserves more significant figures within that budget, rather than
+    switching notation at a fixed magnitude threshold - a threshold alone
+    can't tell fixed-point apart from scientific right around values just
+    under 1, where leading zeros (e.g. the three zeros in 0.0001234) eat
+    into the budget without being significant. Fixed-point wins ties, for
+    readability. Trailing zeros are never stripped, so every value in a
+    column shows the same number of decimal places. A leading space
+    stands in for '-' on positive values, so every value's digits land in
+    the same column once rendered in monospace, regardless of sign.
+    '''
+    if val == 0:
+        return ' 0'
+
+    sign = '-' if val < 0 else ''
+    sign_col = sign if sign else ' '
+    av = abs(float(val))
+    exponent = int(np.floor(np.log10(av)))
+
+    # Fixed-point: how many significant figures fit in the budget?
+    if exponent >= 0:
+        int_digits = exponent + 1
+        if int_digits > budget:
+            fixed_sig, decimals = None, 0
+        else:
+            decimals = budget - int_digits
+            fixed_sig = budget
+    else:
+        leading_zeros = -exponent - 1
+        remaining = budget - 1 - leading_zeros
+        if remaining <= 0:
+            fixed_sig, decimals = None, 0
+        else:
+            fixed_sig = remaining
+            decimals = leading_zeros + remaining
+
+    # Scientific: how many significant figures fit alongside the exponent's own digit(s)?
+    exp_digits = len(str(abs(exponent)))
+    sci_sig = max(budget - exp_digits, 1)
+
+    if fixed_sig is not None and fixed_sig >= sci_sig:
+        s = f'{av:.{decimals}f}'
+        return f'{sign_col}{s}'
+
+    mantissa = av / (10 ** exponent)
+    s = f'{mantissa:.{sci_sig - 1}f}'
+    if float(s) >= 10:
+        # Rounding can push e.g. 9.996 -> 10.0, silently growing past the
+        # exponent-digit count assumed above - bump the exponent instead.
+        exponent += 1
+        mantissa = av / (10 ** exponent)
+        s = f'{mantissa:.{sci_sig - 1}f}'
+    return f'{sign_col}{s}e{exponent}'
+
+def add_sidebar_text(fig, panel_idx, text):
+    '''
+    Places left-aligned sidebar text just below the top edge of the given
+    panel (0=top, 1=middle, 2=bottom), so it reads as a caption belonging
+    to that map rather than floating at the panel's vertical center.
+    '''
+    y = PANEL_Y[panel_idx] + PANEL_H - SIDEBAR_TOP_GAP
+    fig.text(SIDEBAR_X, y, text, va='top', ha='left',
+             fontsize=SIDEBAR_FONTSIZE, fontfamily='monospace')
+
+def add_footer(fig, expid):
+    '''Adds the left-justified Base Experiment ID footer shared by every plot.'''
+    fig.text(FOOTER_X, FOOTER_Y, f'(EXPID: {expid})', fontsize=FOOTER_FONTSIZE,
+             ha='left', va='center', fontfamily='monospace')
+
+def save_as_gif(fig, plotsdir, png_name):
+    '''Saves figure to PNG, renames to GIF, and frees memory.'''
+    out_filepath = os.path.join(plotsdir, png_name)
+    fig.savefig(out_filepath, dpi=300)
+    os.rename(out_filepath, out_filepath.replace('.png', '.gif'))
+    plt.close(fig)
+    
+# ==========================================================
+# MAIN EXECUTION
+# ==========================================================
+
+def main():
+    # Parse arguments
+    parser = argparse.ArgumentParser(
+        description='Velocity Potential and Streamfunction Pipeline')
+    parser.add_argument('-source', required=True,
+                        help='Root directory for the base experiment')
+    parser.add_argument('-expid', required=True,
+                        help='Base experiment identifier')
+    parser.add_argument('-plotsdir', required=True,
+                        help='Output directory for generated plots')
+    parser.add_argument('-begdate', required=True,
+                        help='Start date YYYYMM, or NULL')
+    parser.add_argument('-enddate', required=True,
+                        help='End date YYYYMM, or NULL')
+    parser.add_argument('-season', nargs='+', required=True,
+                        choices=list(SEASON_MONTHS.keys()),
+                        help='One or more space-separated seasons')
+    parser.add_argument('-cmpexp', nargs='*', default=[],
+                        help=('Comparison dataset root directories, '
+                              'space-separated (optionally colon-suffixed)'))
+    args = parser.parse_args()
+
+    # Build lists of comparison exps (numbered) and observation datasets.
+    base_id = args.expid
+    ds_config = build_dataset_config(args.source, base_id, args.cmpexp)
+    all_ds_ids = list(ds_config.keys())
+    obs_all  = [k for k in all_ds_ids if k != base_id and (
+        k in VERIF_CONFIG or 'MERRA' in k.upper() or 'ERA' in k.upper())]
+    exp_all = [k for k in all_ds_ids if k != base_id and k not in obs_all]
+    exp_labels = {
+        exp_id: f'ExpCmp{i}' for i, exp_id in enumerate(exp_all, 1)}
+
+    # Print opening summary with base exp, season/window, levels, and cmps
+    print(f'\n{TAG}{"=" * 70}')
+    print(f'{TAG} CHI/PSI PLOTTING PIPELINE')
+    print(f'{TAG}{"=" * 70}')
+    print(f'{TAG}  {"Base Experiment:":<18}{base_id}')
+    print(f'{TAG}  {"Target Seasons:":<18}{", ".join(args.season)}')
+    window_str = f'{args.begdate} to {args.enddate}' if (
+        args.begdate != 'NULL' and args.enddate != 'NULL') else 'Full Record'
+    print(f'{TAG}  {"Target Window:":<18}{window_str}')
+    print(f'{TAG}  {"Levels:":<18}{len(TARGET_LEVELS)} '
+          f'({format_level_list(TARGET_LEVELS)})')
+    print(f'{TAG}  {"Comparisons:":<18}{len(exp_all)} Experiments, '
+          f'{len(obs_all)} Observations')
+    print(f'{TAG}{"-" * 70}')
+    
+    # STEP 1: discover available files for each dataset and resolve the working 
+    # window for base: explicit date range if requested, full record 
+    # (climatology) otherwise, dropping any requested season for which base is 
+    # missing a component month
+    print(f'\n{TAG}STEP 1: Checking File Availability...')
+    (ds_files, ds_months, exp_ids, obs_ids, skipped_ds, seasons
+     ) = discover_datasets(args, ds_config, exp_all, obs_all, exp_labels)
+
+    # STEP 2: resolve the window to use for each pairwise (base vs cmp) and 
+    # closeness (base & cmp vs obs) combo
+    # PAIRWISE: use the overlap between base and cmp (actual) if that window 
+    # has sufficient coverage; otherwise keep base's set working window and use 
+    # cmp's full record (climatology) if it has sufficient coverage on its own,
+    # dropping the cmp dataset if it does not
+    # CLOSENESS: use the overlap among base, cmp, and obs together (actual) 
+    # if that window has sufficient coverage; otherwise fall back separately 
+    # to each of cmp's and obs's own already-resolved pairwise window with base
+    # SUFFICIENT COVERAGE: defined by covering at least 2 years of every 
+    # calendar month needed by the requested seasons
+    print(f'\n{TAG}STEP 2: Resolving Comparison Windows...')
+    (exp_ids, obs_ids, pairwise_plan, closeness_plan, no_window_ds, reasons
+     ) = build_window_plan(
+         base_id, seasons, ds_months, exp_ids, obs_ids, exp_labels)
+
+    # STEP 3: compute and cache each distinct dataset/season/window combo,
+    # dropping any cmp dataset with a load fail (and any pair/triple it is in)
+    print(f'\n{TAG}STEP 3: Processing Datasets...')
+    print(f'{TAG}    - Calculate seasonal averages of U and V for each window')
+    print(f'{TAG}    - Calculate chi and psi via Python windspharm')
+    print(f'{TAG}    - Align datasets to fixed levels and horizontal grid')
+    (exp_ids, obs_ids, window_cache, failed_ds) = compute_window_cache(
+         base_id, ds_config, ds_files, seasons, reasons, exp_ids, obs_ids,
+         exp_labels, pairwise_plan, closeness_plan)
+    closeness_windows = {k: v for k, v in closeness_plan.items() if v is 
+                         not None and k[0] in exp_ids and k[1] in obs_ids}
+
+    # STEP 4: generate plots for each season, pairwise/closeness, and level
+    print(f'\n{TAG}STEP 4: Generating Plots...')
+    print(f'{TAG}  {"Experiment Comparisons:":<25}'
+          f'{", ".join(exp_ids) if exp_ids else "None"}')
+    print(f'{TAG}  {"Observation Comparisons:":<25}'
+          f'{", ".join(obs_ids) if obs_ids else "None"}')
+    if failed_ds:
+        print(f'{TAG}  {"Failed / Skipped CMPs:":<25}{", ".join(failed_ds)}')
+
+    # Calculate and report number of expected plots for tracking
+    season_plots = 2 * (sum(len(pairwise_plan[ds_id]['levels']) 
+                            for ds_id in exp_ids + obs_ids) + 
+                        sum(len(plan['levels']) 
+                            for plan in closeness_windows.values()))
+    total_plots  = season_plots * len(seasons)
+    print(f'{TAG}  {"Expected plot total:":<25}{total_plots:,} plots over '
+          f'{len(seasons)} seasons')
+
+    # Loop through seasons, pairs/triples, and levels, tracking plots made
+    total_made = 0
+    for season in seasons:
+        print(f'\n{TAG}  Plotting Season: {season}')
+        season_made = 0
+        # Comparison plots: base vs each comparison dataset
+        for cmp_id in exp_ids + obs_ids:
+            plan = pairwise_plan[cmp_id]
+            for lev in plan['levels']:
+                plot_pairwise(base_id, cmp_id, plan, window_cache, lev, 
+                              season, args.plotsdir)
+                season_made += 2
+        # Closeness plots: each base/experiment/observation triple
+        for (exp_id, obs_id), plan in closeness_windows.items():
+            for lev in plan['levels']:
+                plot_triple(base_id, exp_id, obs_id, plan, window_cache, lev, 
+                            season, args.plotsdir)
+                season_made += 2
+        total_made += season_made
+        print(f'{TAG}  Season {season} Complete: {season_made}/{season_plots} '
+              f'made \u2192 Total: {total_made}/{total_plots}')
+
+    # Collect every dropped dataset into one combined exclusion summary
+    all_excluded = {**skipped_ds, **no_window_ds, **failed_ds}
+
+    print(f'\n{TAG}{"=" * 70}')
+    if all_excluded:
+        print(f'{TAG}  Datasets Excluded ({len(all_excluded)}):')
+        for ds_id, reason in all_excluded.items():
+            print(f'{TAG}    {ds_id}: {reason}')
+    print(f'{TAG} DONE. Step 4 generated {total_made:,} plots.')
+    print(f'{TAG}{"=" * 70}\n')
+
+if __name__ == '__main__':
+    main()
+    
