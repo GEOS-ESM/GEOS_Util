@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added a GitHub Action (`python-lint.yml`) that runs `ruff` and `ty` on `pre/remap_restart`
 - Added Python ignores (`__pycache__/`, `.ruff_cache/`, `.pytest_cache/`, `.venv/`) to the root `.gitignore`
 - `remap_restarts` now extracts archived restart tarballs named `<expid>.rst.YYYYMMDD_HHz.tar` into `<out_dir>/rst_tmp_<ymdh>/` when no unpacked `fvcore_internal` restart is present in the input directory
+- Added new python chi and psi plots and formula for EDMF_MFC.
 
 ### Changed
 

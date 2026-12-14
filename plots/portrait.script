@@ -10,7 +10,7 @@
 #######################################################################################
 
 
-set plots = "residual diurnal"
+set plots = "residual diurnal chi_psi"
 set MAKE_LIST = FALSE
 
 setenv ORIENTATION PORTRAIT
@@ -209,10 +209,16 @@ if( $plot == diurnal ) then
      $GEOSUTIL/plots/diurnal/run_diurnal "$source" "$output" "$TBEG" "$TEND" "$seasons" "$CMPEXP"
 endif
 
+# Chi and Psi Plots
+# ---------------------------------------------------------------------------------
+if( $plot == chi_psi ) then
+     $GEOSUTIL/plots/chi_psi/run_chi_psi "$source" "$expid" "$output" "$TBEG" "$TEND" "$seasons" "$CMPEXP" "`pwd`"
+endif
+
 # Prognostic Horizontal Mean Dynamics Comparisons
 # -----------------------------------------------
      if( $plot == $plotname.$n ) $grads $batch -p -c "run $GEOSUTIL/plots/hcmp/hcmp2 SLP DYN 1000 $expid $output $debug $seasons " ; set plots = `echo $plots $plotname.$n` ; @ n = $n + 1
-     set EXPORTS = `echo U V T ZLE HE OMEGA W DIVG VORT CHI PSI`
+     set EXPORTS = `echo U V T ZLE HE OMEGA W DIVG VORT`
      set LEVS = '1000 925 850 700 600 500 400 300 250 200 150 100 70 50 30 20 10 7 5 3 1 0.4'
      foreach EXPORT ($EXPORTS)
      foreach LEV    ($LEVS)
