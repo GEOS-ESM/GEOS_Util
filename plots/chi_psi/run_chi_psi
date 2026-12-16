@@ -1,0 +1,35 @@
+#!/bin/csh
+
+echo "[chi_psi] ==================================================="
+echo "[chi_psi]       Entering run_chi_psi wrapper script          "
+echo "[chi_psi] ==================================================="
+
+set source  = "$1"
+set expid   = "$2"
+set output  = "$3"
+set begdate = "$4"
+set enddate = "$5"
+set seasons = "$6"
+set cmpexp  = "$7"
+
+echo "[chi_psi] Captured Variables:"
+echo "[chi_psi]   SOURCE   : $source"
+echo "[chi_psi]   EXPID    : $expid"
+echo "[chi_psi]   OUTPUT   : $output"
+echo "[chi_psi]   BEGDATE  : $begdate"
+echo "[chi_psi]   ENDDATE  : $enddate"
+echo "[chi_psi]   SEASONS  : $seasons"
+echo "[chi_psi]   CMPEXP   : $cmpexp"
+echo "[chi_psi] ==================================================="
+
+source /usr/share/lmod/lmod/init/csh
+# module load python/GEOSpyD
+
+module use -a /home/mathomp4/modulefiles-SLES15
+module load python/MINIpyD/3.14
+
+echo "[chi_psi] Executing Python script:"
+echo "[chi_psi] python -u $GEOSUTIL/plots/chi_psi/process_and_plot_chi_psi.py -source "$source" -expid "$expid" -plotsdir "$output" -begdate "$begdate" -enddate "$enddate" -season $seasons -cmpexp $cmpexp"
+echo "[chi_psi] ---------------------------------------------------"
+
+python -u $GEOSUTIL/plots/chi_psi/process_and_plot_chi_psi.py -source "$source" -expid "$expid" -plotsdir "$output" -begdate "$begdate" -enddate "$enddate" -season $seasons -cmpexp $cmpexp
