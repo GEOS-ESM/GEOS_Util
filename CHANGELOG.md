@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `remap_restarts` now extracts restart tarballs with `tar -b 2048` (1 MiB records), which is faster on GPFS and Lustre
 - Updated plot seasons in plot.rc
 - Remove old node specifications in `g5fcst_stats.pl`
 - Cleaned up `pre/remap_restart` Python code per ruff: explicit imports in place of star imports, context managers for file handling, `sys.exit()` in place of `exit()`, and other style fixes
