@@ -245,7 +245,7 @@ def fvcore_info(x):
       tmp_dir = out_dir+'/rst_tmp_'+ymdh+'/'
       os.makedirs(tmp_dir, exist_ok=True)
       print("Untarring " + tars[0] + " to " + tmp_dir + '\n')
-      subprocess.run(['tar', '-xf', tars[0], '-C', tmp_dir], check=True)
+      subprocess.run(['tar', '-b', '2048', '-xf', tars[0], '-C', tmp_dir], check=True)
       rst_dir = tmp_dir.rstrip('/')
       x['input:shared:rst_dir'] = rst_dir
       files = glob.glob(rst_dir+'/*fvcore_internal*')

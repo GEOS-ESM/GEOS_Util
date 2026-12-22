@@ -131,7 +131,7 @@ class remap_base:
        if os.path.exists(dest_file):
            print(f"Untarring {dest_file} to {rst_dir}")
            try:
-               subprocess.run(['tar', '-xf', dest_file, '-C', rst_dir], check=True)
+               subprocess.run(['tar', '-b', '2048', '-xf', dest_file, '-C', rst_dir], check=True)
                print(f"Untarred {dest_file} successfully.")
            except subprocess.CalledProcessError as e:
                print(f"Error untarring {dest_file}: {e}")
